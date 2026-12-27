@@ -26,3 +26,11 @@ tempfile = "3"
 
 [profile.release]
 strip = true
+
+[features]
+ci-fixture = []
+
+[[bin]]
+name = "queuewake-fixture"
+path = "tests/support/fixture.rs"
+required-features = ["ci-fixture"]

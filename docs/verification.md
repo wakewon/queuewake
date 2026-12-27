@@ -4,6 +4,14 @@ Only synthetic workloads belong in public CI. The native GUI procedure below is 
 
 ## Automated matrix
 
+[Run 52148317176](https://github.com/wakewon/queuewake/actions/runs/52148317176) built revision `ba9abd9` on 2026-12-27 UTC. All three platforms passed 6 unit and 13 integration tests each. The downloaded executables matched the packaged SHA-256 checksums. The artifacts below require GitHub access and expire after 30 days.
+
+| Binary | SHA-256 of extracted executable |
+| --- | --- |
+| [Linux x86-64](https://github.com/wakewon/queuewake/actions/runs/52148317176/artifacts/17992020818) | `1c4a80cd5b7394a1a00611659f48d6d68ce3f91185223ced2d114e8fe4093a7a` |
+| [macOS arm64](https://github.com/wakewon/queuewake/actions/runs/52148317176/artifacts/17991652780) | `8444b91c11816e75b842052a1ea9346b945fd1a7e77948d9d2c5c63153e49633` |
+| [Windows x64](https://github.com/wakewon/queuewake/actions/runs/52148317176/artifacts/17991312691) | `0b721f181658e04b9adec67ec082821825063575cbafe9312404daf46380d73e` |
+
 [Run 52147872836](https://github.com/wakewon/queuewake/actions/runs/52147872836) passed on Linux x86-64, macOS arm64 and Windows x64. It includes the Windows standard-handle inheritance correction. Before that change, two Windows checks observed already-finished commands when a caller captured CLI stdout. The same cancellation and descendant assertions passed without being weakened.
 
 The matrix runs rustfmt, Clippy with warnings denied, unit and integration tests, and a release build on each runner. The test-only executable implements both synthetic workloads and a mock queue. It is excluded from release artifacts. No Codex login, real session, model or subscription is used.
@@ -13,6 +21,20 @@ Coverage includes immutable events, transactional rollback, unsupported ledger v
 ## Native checks
 
 The manual checks use only CI binaries and disposable state. The delivery target is a newly created, isolated Codex GUI session. A mock queue result cannot establish a GUI wake-up.
+
+### macOS arm64, 2026-12-27 UTC
+
+| Check | Observation |
+| --- | --- |
+| Installation and execution | Installed the CI binary into a private temporary directory. The version, doctor command and explicit register/list/status flow worked. |
+| Success, failure and timeout | Observed a zero exit with a required marker, a controlled exit of 7, and a one-second timeout with signal 9. A missing Codex executable produced a separate pre-launch delivery failure. |
+| Cancellation | Confirmed a descendant belonged to the test process group before cancellation and was gone after the cancelled receipt. |
+| Truncation | The retained prefix was eight bytes. A later marker still satisfied the success criterion. |
+| Supervisor loss | Stopped only the disposable supervisor. Recovery recorded one interruption. Its Unix child survived long enough to finish once. A second recovery did not relaunch it. |
+| Ambiguous delivery | A zero-exit stub without a receipt stayed unknown after recovery. An attempted retry was refused. |
+| Disable and upgrade | Disabled starts were refused. The new executable read earlier receipts and recovery made no duplicate submissions. |
+
+The native CLI advertised `codex queue` in version `0.180.0-alpha.5.1`. An early 20-second send timed out and was left unknown, without replay. A distinct failure event with optional resume returned a matching queue receipt with stderr after about 30 seconds. This motivated the 90-second default in `ba9abd9`. Queue acceptance alone does not establish GUI consumption.
 
 ### Reproduction protocol
 

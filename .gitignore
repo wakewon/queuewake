@@ -38,3 +38,7 @@ $RECYCLE.BIN/
 /.queuewake-*/
 /config.local.*
 /release/
+
+# Supervisor ownership files in custom local state directories
+job-*.lock
+send-*.lock

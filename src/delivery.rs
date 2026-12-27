@@ -1,0 +1,143 @@
+use crate::ledger::{Event, Ledger, Outcome, Receipt, Stage, enabled, get, lock, now, select};
+use crate::queue::{Adapter, CodexQueue, Envelope, MAX_BATCH};
+use anyhow::{Context, Result, ensure};
+use rusqlite::params;
+use std::fs::File;
+use std::path::PathBuf;
+use uuid::Uuid;
+
+fn claim(db: &mut Ledger, id: Uuid) -> Result<Option<(Envelope, File)>> {
+    let root = db.root.clone();
+    db.write(|tx| {
+        let first = get(tx,id)?;
+        if !enabled(tx)? || first.receipt.delivery.stage != Stage::Pending {
+            return Ok(None);
+        }
+        let thread = first.receipt.thread_id;
+        let batch = Uuid::new_v4();
+        let proof = Uuid::new_v4();
+        let owner = lock(&root,"send",batch)?.context("batch already claimed")?;
+        let mut jobs = vec![first];
+        let route = serde_json::to_string(&jobs[0].route)?;
+        jobs.extend(select(tx,
+            "SELECT data FROM jobs WHERE stage='pending' AND thread=?1 AND id<>?2
+             AND json_extract(data,'$.route')=?3 ORDER BY rowid LIMIT ?4",
+            params![thread.to_string(),id.to_string(),route,MAX_BATCH-1])?);
+        tx.execute("INSERT INTO proofs(batch,proof) VALUES(?1,?2)",params![batch.to_string(),proof.to_string()])?;
+        for job in &mut jobs {
+            ensure!(job.receipt.event.is_some(), "pending job has no event");
+            let delivery = &mut job.receipt.delivery;
+            delivery.stage = Stage::Sending;
+            delivery.batch_id = Some(batch);
+            delivery.attempts += 1;
+            delivery.attempted_ms = Some(now());
+            delivery.detail = None;
+            job.save(tx)?;
+        }
+        Ok(Some((Envelope { thread,batch,proof,jobs },owner)))
+    })
+}
+
+pub fn deliver(db: &mut Ledger, id: Uuid) -> Result<()> {
+    let Some((envelope, _owner)) = claim(db,id)? else { return Ok(()); };
+    // The claim is committed before crossing the process boundary. Never hold
+    // a database transaction while running Codex, even during a fast ACK.
+    let report = CodexQueue(&db.root).send(&envelope,&envelope.jobs[0].route);
+    db.write(|tx| {
+        for sent in envelope.jobs {
+            let mut job = get(tx,sent.receipt.job_id)?;
+            let delivery = &mut job.receipt.delivery;
+            ensure!(delivery.batch_id == Some(envelope.batch),"batch changed");
+            if delivery.stage == Stage::Sending {
+                delivery.stage = report.stage;
+            }
+            if report.stage == Stage::Queued {
+                delivery.queued_ms = Some(now());
+            }
+            delivery.submission_id.clone_from(&report.submission);
+            delivery.detail = Some(report.detail.into());
+            delivery.warning = report.warning;
+            job.save(tx)?;
+        }
+        Ok(())
+    })
+}
+
+pub fn confirm(db: &mut Ledger, thread: Uuid, batch: Uuid, proof: Uuid, ack: bool) -> Result<Vec<Receipt>> {
+    db.write(|tx| {
+        let valid: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM proofs WHERE batch=?1 AND proof=?2)",
+            params![batch.to_string(),proof.to_string()], |r| r.get(0))?;
+        ensure!(valid, "invalid confirmation");
+        let jobs = select(tx, "SELECT data FROM jobs WHERE batch=?1", [batch.to_string()])?;
+        ensure!(!jobs.is_empty(),"unknown batch");
+        let mut receipts = Vec::new();
+        for mut job in jobs {
+            ensure!(job.receipt.thread_id == thread, "wrong thread");
+            let d = &mut job.receipt.delivery;
+            if ack {
+                ensure!(matches!(d.stage, Stage::Consumed | Stage::Acknowledged), "consume before ACK");
+                d.stage = Stage::Acknowledged;
+                d.acknowledged_ms.get_or_insert_with(now);
+            } else {
+                ensure!(matches!(d.stage, Stage::Queued | Stage::Unknown | Stage::Sending | Stage::Consumed | Stage::Acknowledged), "not submitted");
+                if d.stage != Stage::Acknowledged {
+                    d.stage = Stage::Consumed;
+                }
+                d.consumed_ms.get_or_insert_with(now);
+            }
+            job.save(tx)?;
+            receipts.push(job.receipt);
+        }
+        Ok(receipts)
+    })
+}
+
+pub fn retry(db: &mut Ledger, id: Uuid, path: PathBuf) -> Result<()> {
+    db.write(|tx| {
+        ensure!(enabled(tx)?, "QueueWake disabled");
+        let mut job = get(tx,id)?;
+        let d = &mut job.receipt.delivery;
+        ensure!(d.stage == Stage::Failed, "only confirmed pre-spawn failures are retryable");
+        job.route.codex = Some(path);
+        d.stage = Stage::Pending;
+        d.batch_id = None;
+        job.save(tx)
+    })?;
+    deliver(db,id)
+}
+
+pub fn recover(db: &mut Ledger) -> Result<Vec<Uuid>> {
+    let candidates = select(&db.db,
+        "SELECT data FROM jobs WHERE event IS NULL OR stage='sending'", [])?;
+    let mut changed = Vec::new();
+    for job in candidates {
+        let id = job.receipt.job_id;
+        let sending = job.receipt.delivery.stage == Stage::Sending;
+        let (kind,key) = if sending {
+            ("send",job.receipt.delivery.batch_id.context("missing batch")?)
+        } else { ("job",id) };
+        let Some(_guard) = lock(&db.root,kind,key)? else { continue; };
+        let updated = db.write(|tx| {
+            let mut current = get(tx,id)?;
+            if !sending && current.receipt.event.is_none() {
+                current.finish(Event::new(Outcome::Interrupted,"supervisor_lost"))?;
+            } else if sending && current.receipt.delivery.stage == Stage::Sending && current.receipt.delivery.batch_id == Some(key) {
+                current.receipt.delivery.stage = Stage::Unknown;
+                current.receipt.delivery.detail = Some("sender_lost".into());
+            } else {
+                return Ok(false);
+            }
+            current.save(tx)?;
+            Ok(true)
+        })?;
+        if updated { changed.push(id); }
+    }
+    let pending = select(&db.db,"SELECT data FROM jobs WHERE stage='pending' ORDER BY rowid",[])?;
+    for job in pending {
+        let id = job.receipt.job_id;
+        deliver(db,id)?;
+        if !changed.contains(&id) { changed.push(id); }
+    }
+    Ok(changed)
+}

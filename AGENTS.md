@@ -1,0 +1,9 @@
+# Development constraints
+
+- Use Rust for the portable core unless evidence warrants a different approach. Do not build or fetch Rust dependencies on the development Mac; compile, format-check, lint and run automated tests through GitHub Actions. Download CI-built artifacts for local smoke tests and GUI integration tests, with scoped approvals.
+- Keep the supervisor independent of the Codex model. Monitor native process lifetimes and bounded validated events; use a durable ledger and explicit session UUID. Distinguish queued, consumed, acknowledged, failed and unknown delivery. Never blindly resend an uncertain delivery. Do not defeat rate limits, sandbox boundaries or permission checks.
+- Use only documented Codex interfaces. Never read or copy login credentials, manipulate private Codex state/queue databases, spoof user authority, simulate input, or force a second thread writer.
+- All native GUI tests must be disposable, opt-in, and isolated from existing conversations, compute jobs, and repositories. Do not change global settings.
+- Public repository: audit staged changes, descriptions, Actions output/artifacts and commit identity for personal information, tokens, machine-specific paths, session IDs, and private job contents. Use neutral project identity and synthetic fixtures. Keep local release artifacts and test state ignored.
+- CI: Windows/macOS/Linux automated checks, deterministic mock delivery, process execution/cancellation, restart and ledger recovery, concurrent and duplicate events, timeouts, malformed inputs, and error handling. Report automated tests separately from native GUI integration. Avoid excessive CI usage; no paid credits or services without approval.
+- Prefer small verifiable commits; publish only reviewed project files. Preserve all unrelated local work. Document installation, disabled/rollback behavior and remaining limitations.

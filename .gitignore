@@ -1,0 +1,34 @@
+# Rust and build products
+/target/
+/dist/
+/build/
+/local_assets/
+/artifacts/
+*.profraw
+*.profdata
+# Local configuration and sensitive state
+/.codex/
+/.queuewake/
+/local/
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.log
+*.pid
+# OS and editor
+.DS_Store
+.AppleDouble
+.LSOverride
+Thumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+.vscode/
+.idea/
+*.swp
+*.tmp

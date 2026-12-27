@@ -36,6 +36,7 @@ fn claim(db: &mut Ledger, id: Uuid) -> Result<Option<(Envelope, File)>> {
             delivery.batch_id = Some(batch);
             delivery.attempts += 1;
             delivery.attempted_ms = Some(now());
+            delivery.queue_finished_ms = None;
             delivery.detail = None;
             job.save(tx)?;
         }
@@ -72,6 +73,9 @@ pub fn deliver(db: &mut Ledger, id: Uuid) -> Result<()> {
             delivery.submission_id.clone_from(&report.submission);
             delivery.detail = Some(report.detail.into());
             delivery.warning = report.warning;
+            delivery.resume_warning = report.resume_warning;
+            delivery.queue_exit_code = report.exit_code;
+            delivery.queue_finished_ms = Some(now());
             job.save(tx)?;
         }
         Ok(())

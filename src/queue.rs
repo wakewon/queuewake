@@ -69,6 +69,8 @@ pub struct Report {
     pub stage: Stage,
     pub submission: Option<String>,
     pub warning: bool,
+    pub resume_warning: bool,
+    pub exit_code: Option<i32>,
     pub detail: &'static str,
 }
 
@@ -78,6 +80,8 @@ impl Report {
             stage,
             submission: None,
             warning: false,
+            resume_warning: false,
+            exit_code: None,
             detail,
         }
     }
@@ -92,9 +96,12 @@ pub trait Adapter {
 pub struct CodexQueue<'a>(pub &'a Path);
 
 fn parse(bytes: &[u8], target: Uuid) -> Option<String> {
-    let line = std::str::from_utf8(bytes)
-        .ok()?
-        .trim_end_matches(['\r', '\n']);
+    if bytes.len() > 8192 {
+        return None;
+    }
+    let raw = std::str::from_utf8(bytes).ok()?;
+    let line = raw.strip_suffix('\n').unwrap_or(raw);
+    let line = line.strip_suffix('\r').unwrap_or(line);
     let id = line
         .strip_prefix("Queued message ")?
         .strip_suffix(&format!(" for thread {target}."))?;
@@ -193,6 +200,15 @@ impl Adapter for CodexQueue<'_> {
             _ if !status.success() => Report::new(Stage::Unknown, "queue_nonzero"),
             _ => Report::new(Stage::Unknown, "unrecognized_receipt"),
         };
+        let resume_notice = format!(
+            "Warning: message was queued, but could not resume thread {}",
+            envelope.thread
+        );
+        report.exit_code = status.code();
+        report.resume_warning = route.resume
+            && stderr.as_ref().is_some_and(|bytes| {
+                memchr::memmem::find(bytes, resume_notice.as_bytes()).is_some()
+            });
         report.warning = stderr.is_none_or(|bytes| !bytes.is_empty());
         report
     }
@@ -208,6 +224,8 @@ mod tests {
         let valid = format!("Queued message submission-1 for thread {t}.\r\n");
         assert_eq!(parse(valid.as_bytes(), t).as_deref(), Some("submission-1"));
         assert!(parse(valid.as_bytes(), Uuid::new_v4()).is_none());
+        assert!(parse(format!("{valid}\n").as_bytes(), t).is_none());
+        assert!(parse(format!("{valid}{}", "\n".repeat(8192)).as_bytes(), t).is_none());
         for id in ["", "extra text", "ok\nunsafe", "❌", &"a".repeat(129)] {
             assert!(parse(valid.replace("submission-1", id).as_bytes(), t).is_none());
         }

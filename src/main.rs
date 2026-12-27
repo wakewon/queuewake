@@ -99,7 +99,7 @@ struct Start {
     #[arg(long)]
     resume: bool,
     /// Seconds before an unresponsive queue invocation becomes unknown
-    #[arg(long, default_value_t = 20)]
+    #[arg(long, default_value_t = 90)]
     queue_timeout: u64,
     /// Save the local receipt without invoking Codex
     #[arg(long)]

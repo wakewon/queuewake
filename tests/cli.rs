@@ -126,6 +126,8 @@ fn queue_warning_is_distinct_from_consumption_and_ack() {
     let status = c.stage(&id, "queued");
     assert_eq!(status["state"], "succeeded");
     assert_eq!(status["delivery"]["warning"], true);
+    assert_eq!(status["delivery"]["resume_warning"], true);
+    assert_eq!(status["delivery"]["queue_exit_code"], 0);
     let message = &c.messages()[0];
     let batch = field(message, "batch=");
     let proof = field(message, "proof=");
@@ -188,6 +190,23 @@ fn unknown_never_replays_even_on_recovery() {
         assert_eq!(c.messages().len(), 1);
         assert_eq!(c.stage(&id, "unknown")["delivery"]["attempts"], 1);
     }
+}
+
+#[test]
+fn empty_search_path_never_invokes_codex() {
+    let c = Case::new("normal");
+    let result = c
+        .command()
+        .env("PATH", "")
+        .args(["start", "--thread", &c.thread, "--", STUB, "ok"])
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    let job: Value = serde_json::from_slice(&result.stdout).unwrap();
+    let receipt = c.stage(job["job_id"].as_str().unwrap(), "failed");
+    assert_eq!(receipt["delivery"]["detail"], "codex_not_found");
+    assert_eq!(receipt["state"], "succeeded");
+    assert!(c.messages().is_empty());
 }
 
 #[test]

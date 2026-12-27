@@ -2,6 +2,8 @@
 
 QueueWake 用本地进程监督长任务。只有你明确绑定会话 UUID 并启动的命令才会受它管理。监督器不会定期询问模型。Codex 消费完成事件时可能启动正常轮次并消耗额度。
 
+[已验证的构建及校验和](verification.md#automated-matrix)覆盖 Linux、Windows 和 macOS。Mac 原生 Codex GUI 已实测空闲唤醒、忙碌轮次结束后消费、带告警入队和取消通知。Windows 与 Linux 的原生 GUI 尚未验证。
+
 ## 安装与首次试跑
 
 从 [GitHub Actions](https://github.com/wakewon/queuewake/actions/workflows/ci.yml?query=branch%3Amain) 选择主分支上一次成功的推送构建，下载与你系统匹配的制品，解压到新目录并校验 SHA256SUMS。具体安装命令见 [README](../README.md#install-a-ci-binary)。程序未签名，遵循系统安全策略。无需修改系统服务、Codex 配置或其他会话。

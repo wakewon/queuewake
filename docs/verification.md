@@ -34,7 +34,20 @@ The manual checks use only CI binaries and disposable state. The delivery target
 | Ambiguous delivery | A zero-exit stub without a receipt stayed unknown after recovery. An attempted retry was refused. |
 | Disable and upgrade | Disabled starts were refused. The new executable read earlier receipts and recovery made no duplicate submissions. |
 
-The native CLI advertised `codex queue` in version `0.180.0-alpha.5.1`. An early 20-second send timed out and was left unknown, without replay. A distinct failure event with optional resume returned a matching queue receipt with stderr after about 30 seconds. This motivated the 90-second default in `ba9abd9`. Queue acceptance alone does not establish GUI consumption.
+### Native Codex GUI on macOS
+
+**Passed on macOS arm64 with Codex CLI `0.180.0-alpha.5.1`.** Two new projectless GUI conversations received four distinct events. Each event appeared in exactly one received turn, with one recorded send attempt. Both disposable conversations were archived afterward. No pre-existing working conversation was used.
+
+| Job and receiver | Evidence at the sender | Evidence in the intended GUI conversation |
+| --- | --- | --- |
+| Success during an active turn, `ba05ac2` | The original 20-second deadline expired. Delivery was marked unknown and never retried. | After the active turn ended, a new turn returned the expected success outcome, batch and proof. This resolved the unknown result. |
+| Exit 23 during the same active turn, `36d4bc9` | A distinct event with optional resume returned a matching queue receipt and stderr after about 30 seconds. | A subsequent turn returned the failure outcome and the matching batch and proof. |
+| Success with the receiver idle, `ba9abd9` | A required output marker matched. The CLI returned zero with a target-bound submission ID and a specific resume warning. | The idle conversation woke and answered with the success outcome and matching batch and proof. |
+| Process-tree cancellation, `ba9abd9` | The descendant was gone and the cancelled event was queued without resume or a warning. | The original conversation returned the cancellation outcome and the matching batch and proof. |
+
+The initial turns were delayed during a period of DNS failures. The timing varies with connectivity and load. The observed 30-second queue invocation motivated the 90-second default. A successful queue receipt can still precede consumption by an arbitrary interval.
+
+The test observer used the desktop's thread interface to compare the actual received message with the local event ID, job ID, thread, outcome and batch, then checked the assistant's returned challenge. Only then did the observer run `consume` and `ack` as separate commands. All four receipts reached `acknowledged`. Repeating an ACK and running recovery left the receipt list byte-for-byte unchanged. Normal installations require a cooperating receiver or an operator for this confirmation step. QueueWake does not read conversations or manufacture acknowledgements.
 
 ### Reproduction protocol
 

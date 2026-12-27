@@ -9,7 +9,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 pub fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,7 +110,14 @@ pub struct Job {
 }
 
 impl Job {
-    pub fn new(id: Uuid, thread: Uuid, timeout: Option<u64>, log_limit: u64, route: Route, notify: bool) -> Self {
+    pub fn new(
+        id: Uuid,
+        thread: Uuid,
+        timeout: Option<u64>,
+        log_limit: u64,
+        route: Route,
+        notify: bool,
+    ) -> Self {
         Self {
             receipt: Receipt {
                 job_id: id,
@@ -120,7 +130,11 @@ impl Job {
                 cancel_requested: false,
                 event: None,
                 delivery: Delivery {
-                    stage: if notify { Stage::Waiting } else { Stage::Disabled },
+                    stage: if notify {
+                        Stage::Waiting
+                    } else {
+                        Stage::Disabled
+                    },
                     attempts: 0,
                     batch_id: None,
                     submission_id: None,
@@ -146,7 +160,13 @@ impl Job {
     }
 
     pub fn save(&self, db: &Connection) -> Result<()> {
-        let changed = db.execute("UPDATE jobs SET data=?1 WHERE id=?2", params![serde_json::to_string(self)?, self.receipt.job_id.to_string()])?;
+        let changed = db.execute(
+            "UPDATE jobs SET data=?1 WHERE id=?2",
+            params![
+                serde_json::to_string(self)?,
+                self.receipt.job_id.to_string()
+            ],
+        )?;
         ensure!(changed == 1, "job missing");
         Ok(())
     }
@@ -173,8 +193,10 @@ fn private_root(path: &Path) -> Result<PathBuf> {
     {
         use std::os::unix::fs::MetadataExt;
         // SAFETY: geteuid takes no arguments and cannot fail.
-        ensure!(meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o077 == 0,
-                "state directory must be private and owned by this user (mode 0700)");
+        ensure!(
+            meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o077 == 0,
+            "state directory must be private and owned by this user (mode 0700)"
+        );
     }
     Ok(path.to_owned())
 }
@@ -203,7 +225,7 @@ impl Ledger {
                  CREATE INDEX IF NOT EXISTS batches ON jobs(batch);
                  CREATE TABLE IF NOT EXISTS proofs (batch TEXT PRIMARY KEY, proof TEXT NOT NULL);
                  PRAGMA user_version=1;
-                 COMMIT;"
+                 COMMIT;",
             )?,
             1 => {}
             _ => bail!("unsupported ledger version"),
@@ -212,7 +234,9 @@ impl Ledger {
     }
 
     pub fn write<T>(&mut self, change: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
-        let tx = self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let value = change(&tx)?;
         tx.commit()?;
         Ok(value)
@@ -221,14 +245,21 @@ impl Ledger {
     pub fn register(&mut self, job: &Job) -> Result<()> {
         self.write(|db| {
             ensure!(enabled(db)?, "QueueWake disabled");
-            db.execute("INSERT INTO jobs(id,data) VALUES(?1,?2)", params![job.receipt.job_id.to_string(), serde_json::to_string(job)?])?;
+            db.execute(
+                "INSERT INTO jobs(id,data) VALUES(?1,?2)",
+                params![job.receipt.job_id.to_string(), serde_json::to_string(job)?],
+            )?;
             Ok(())
         })
     }
 
-    pub fn change(&mut self, id: Uuid, update: impl FnOnce(&mut Job) -> Result<()>) -> Result<Receipt> {
+    pub fn change(
+        &mut self,
+        id: Uuid,
+        update: impl FnOnce(&mut Job) -> Result<()>,
+    ) -> Result<Receipt> {
         self.write(|db| {
-            let mut job = get(db,id)?;
+            let mut job = get(db, id)?;
             update(&mut job)?;
             job.save(db)?;
             Ok(job.receipt)
@@ -239,8 +270,11 @@ impl Ledger {
         self.write(|db| {
             db.execute("UPDATE settings SET enabled=?1", [value])?;
             if !value {
-                db.execute("UPDATE jobs SET data=json_set(data,'$.receipt.delivery.stage','disabled')
-                            WHERE stage IN ('waiting','pending')", [])?;
+                db.execute(
+                    "UPDATE jobs SET data=json_set(data,'$.receipt.delivery.stage','disabled')
+                            WHERE stage IN ('waiting','pending')",
+                    [],
+                )?;
             }
             Ok(())
         })
@@ -256,12 +290,17 @@ pub fn enabled(db: &Connection) -> Result<bool> {
 }
 
 pub fn lookup(db: &Connection, id: Uuid) -> Result<Option<Job>> {
-    let data: Option<String> = db.query_row("SELECT data FROM jobs WHERE id=?1", [id.to_string()], |r| r.get(0)).optional()?;
-    data.map(|s| serde_json::from_str(&s).map_err(Into::into)).transpose()
+    let data: Option<String> = db
+        .query_row("SELECT data FROM jobs WHERE id=?1", [id.to_string()], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    data.map(|s| serde_json::from_str(&s).map_err(Into::into))
+        .transpose()
 }
 
 pub fn get(db: &Connection, id: Uuid) -> Result<Job> {
-    lookup(db,id)?.context("unknown job")
+    lookup(db, id)?.context("unknown job")
 }
 
 pub fn select(db: &Connection, sql: &str, args: impl Params) -> Result<Vec<Job>> {
@@ -272,7 +311,11 @@ pub fn select(db: &Connection, sql: &str, args: impl Params) -> Result<Vec<Job>>
 
 /// Locks must stay at stable names. Removing a lock file could allow two owners.
 pub fn lock(root: &Path, kind: &str, id: Uuid) -> Result<Option<File>> {
-    let file = File::options().read(true).write(true).create(true).truncate(false)
+    let file = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
         .open(root.join(format!("{kind}-{id}.lock")))?;
     match file.try_lock() {
         Ok(()) => Ok(Some(file)),

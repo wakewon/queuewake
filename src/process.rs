@@ -31,9 +31,15 @@ impl Tree {
         #[cfg(windows)]
         let child = {
             use process_wrap::std::{CommandWrap, JobObject, KillOnDrop};
-            CommandWrap::from(command).wrap(KillOnDrop).wrap(JobObject).spawn()?
+            CommandWrap::from(command)
+                .wrap(KillOnDrop)
+                .wrap(JobObject)
+                .spawn()?
         };
-        Ok(Self { child, reaped: false })
+        Ok(Self {
+            child,
+            reaped: false,
+        })
     }
 
     fn stop(&mut self) -> io::Result<ExitStatus> {
@@ -94,8 +100,17 @@ struct Capture {
 
 // Drain even after reaching the disk limit. Carry the last m-1 bytes between
 // chunks so a marker can straddle any read boundary, including after truncation.
-fn drain(mut input: impl Read, mut output: impl Write, limit: u64, marker: Option<String>) -> Capture {
-    let mut result = Capture { seen: 0, matched: marker.as_ref().map(|_| false), failed: false };
+fn drain(
+    mut input: impl Read,
+    mut output: impl Write,
+    limit: u64,
+    marker: Option<String>,
+) -> Capture {
+    let mut result = Capture {
+        seen: 0,
+        matched: marker.as_ref().map(|_| false),
+        failed: false,
+    };
     let mut window = Vec::new();
     let mut buf = [0; 16384];
     loop {
@@ -113,7 +128,9 @@ fn drain(mut input: impl Read, mut output: impl Write, limit: u64, marker: Optio
             result.failed = true;
         }
         result.seen = result.seen.saturating_add(n as u64);
-        if let Some(text) = &marker && result.matched == Some(false) {
+        if let Some(text) = &marker
+            && result.matched == Some(false)
+        {
             window.extend_from_slice(&buf[..n]);
             if memmem::find(&window, text.as_bytes()).is_some() {
                 result.matched = Some(true);
@@ -141,7 +158,9 @@ fn run(db: &mut Ledger, job: &Job, args: &[String], marker: Option<String>) -> R
         return Ok(Event::new(Outcome::Cancelled, "before_spawn"));
     }
     let mut cmd = Command::new(&args[0]);
-    cmd.args(&args[1..]).stdout(output.try_clone()?).stderr(output);
+    cmd.args(&args[1..])
+        .stdout(output.try_clone()?)
+        .stderr(output);
     let mut tree = match Tree::spawn(cmd) {
         Ok(child) => child,
         Err(_) => return Ok(Event::new(Outcome::Failed, "spawn_failed")),
@@ -150,7 +169,7 @@ fn run(db: &mut Ledger, job: &Job, args: &[String], marker: Option<String>) -> R
         job.receipt.child_pid = Some(tree.child.id());
         Ok(())
     })?;
-    let (status, stopped) = tree.monitor(db,job)?;
+    let (status, stopped) = tree.monitor(db, job)?;
     drop(tree);
     // A program can deliberately detach and retain a pipe. Never hang forever
     // or report success without seeing EOF and a durable log.
@@ -159,8 +178,12 @@ fn run(db: &mut Ledger, job: &Job, args: &[String], marker: Option<String>) -> R
         Some(Outcome::TimedOut) => Event::new(Outcome::TimedOut, "deadline"),
         Some(_) => Event::new(Outcome::Cancelled, "cancel_requested"),
         None if !status.success() => Event::new(Outcome::Failed, "nonzero_exit"),
-        None if captured.as_ref().is_none_or(|c| c.failed) => Event::new(Outcome::Failed, "incomplete_log"),
-        None if captured.as_ref().and_then(|c| c.matched) == Some(false) => Event::new(Outcome::Failed, "marker_missing"),
+        None if captured.as_ref().is_none_or(|c| c.failed) => {
+            Event::new(Outcome::Failed, "incomplete_log")
+        }
+        None if captured.as_ref().and_then(|c| c.matched) == Some(false) => {
+            Event::new(Outcome::Failed, "marker_missing")
+        }
         None => Event::new(Outcome::Succeeded, "exit_ok"),
     };
     event.exit_code = status.code();
@@ -179,11 +202,17 @@ fn run(db: &mut Ledger, job: &Job, args: &[String], marker: Option<String>) -> R
     Ok(event)
 }
 
-pub fn supervise(db: &mut Ledger, job: &Job, args: &[String], marker: Option<String>) -> Result<()> {
+pub fn supervise(
+    db: &mut Ledger,
+    job: &Job,
+    args: &[String],
+    marker: Option<String>,
+) -> Result<()> {
     let id = job.receipt.job_id;
-    let _owner = crate::ledger::lock(&db.root,"job",id)?.context("already supervised")?;
+    let _owner = crate::ledger::lock(&db.root, "job", id)?.context("already supervised")?;
     db.register(job)?;
-    let event = run(db, job, args, marker).unwrap_or_else(|_| Event::new(Outcome::Interrupted, "supervision_error"));
+    let event = run(db, job, args, marker)
+        .unwrap_or_else(|_| Event::new(Outcome::Interrupted, "supervision_error"));
     db.change(id, |job| job.finish(event))?;
     Ok(())
 }
@@ -195,7 +224,9 @@ pub fn detach(cmd: &mut Command) {
         // SAFETY: setsid is async-signal-safe and has no pointer arguments.
         unsafe {
             cmd.pre_exec(|| {
-                if libc::setsid() == -1 { return Err(io::Error::last_os_error()); }
+                if libc::setsid() == -1 {
+                    return Err(io::Error::last_os_error());
+                }
                 Ok(())
             });
         }
@@ -209,13 +240,13 @@ pub fn detach(cmd: &mut Command) {
 
 pub fn logs(db: &Ledger, id: Uuid, bytes: u64) -> Result<serde_json::Value> {
     use std::io::{Seek, SeekFrom};
-    let job = get(&db.db,id)?.receipt;
+    let job = get(&db.db, id)?.receipt;
     let mut file = File::open(db.log(id))?;
     let end = file.metadata()?.len().min(job.log_limit);
     let offset = end.saturating_sub(bytes);
     file.seek(SeekFrom::Start(offset))?;
     let mut buffer = Vec::new();
-    file.take(end-offset).read_to_end(&mut buffer)?;
+    file.take(end - offset).read_to_end(&mut buffer)?;
     Ok(serde_json::json!({
         "offset": offset, "text": String::from_utf8_lossy(&buffer),
         "truncated": offset != 0 || job.event.is_some_and(|e| e.log_truncated)
@@ -233,8 +264,8 @@ mod tests {
         let mut log = Vec::new();
         let result = drain(&bytes[..], &mut log, 5, Some("finished".into()));
         assert_eq!(result.seen, bytes.len() as u64);
-        assert_eq!(log,b"xxxxx");
-        assert_eq!(result.matched,Some(true));
+        assert_eq!(log, b"xxxxx");
+        assert_eq!(result.matched, Some(true));
         assert!(!result.failed);
     }
 
@@ -242,7 +273,7 @@ mod tests {
     fn failed_write_still_drains() {
         let bytes = vec![1u8; 48000];
         let result = drain(&bytes[..], &mut [0u8; 1][..], 500, None);
-        assert_eq!(result.seen,48000);
+        assert_eq!(result.seen, 48000);
         assert!(result.failed);
     }
 }

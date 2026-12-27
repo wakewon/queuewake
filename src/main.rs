@@ -19,7 +19,10 @@ use uuid::Uuid;
 const MAX_REQUEST: u64 = 1024 * 1024;
 
 #[derive(Parser)]
-#[command(version, about = "Supervise local commands and queue bounded Codex completion events")]
+#[command(
+    version,
+    about = "Supervise local commands and queue bounded Codex completion events"
+)]
 struct Cli {
     /// Dedicated absolute state directory (default ~/.queuewake)
     #[arg(long, env = "QUEUEWAKE_HOME", global = true)]
@@ -116,18 +119,45 @@ struct Confirmation {
 }
 
 fn thread_id(s: &str) -> Result<Uuid, String> {
-    Uuid::parse_str(s).ok().filter(|id| !id.is_nil() && s.len()==36).ok_or_else(|| "expected a non-nil hyphenated UUID".into())
+    Uuid::parse_str(s)
+        .ok()
+        .filter(|id| !id.is_nil() && s.len() == 36)
+        .ok_or_else(|| "expected a non-nil hyphenated UUID".into())
 }
 
 impl Start {
     fn validate(&self) -> Result<()> {
-        ensure!(!self.thread.is_nil() && self.id.is_none_or(|id| !id.is_nil()), "nil UUID");
-        ensure!(self.timeout.is_none_or(|n| (1..=31536000).contains(&n)), "timeout must be 1..31536000");
-        ensure!((1..=300).contains(&self.queue_timeout), "queue timeout must be 1..300");
-        ensure!((1..=67108864).contains(&self.log_bytes), "log limit must be 1..67108864");
-        ensure!(self.success_text.as_ref().is_none_or(|s| (1..=1024).contains(&s.len())), "marker must be 1..1024 bytes");
-        ensure!(self.command.first().is_some_and(|s| !s.is_empty()) && self.command.iter().all(|s| !s.contains('\0')), "invalid command");
-        ensure!(!self.no_notify || (!self.resume && self.codex.is_none()), "notification options conflict");
+        ensure!(
+            !self.thread.is_nil() && self.id.is_none_or(|id| !id.is_nil()),
+            "nil UUID"
+        );
+        ensure!(
+            self.timeout.is_none_or(|n| (1..=31536000).contains(&n)),
+            "timeout must be 1..31536000"
+        );
+        ensure!(
+            (1..=300).contains(&self.queue_timeout),
+            "queue timeout must be 1..300"
+        );
+        ensure!(
+            (1..=67108864).contains(&self.log_bytes),
+            "log limit must be 1..67108864"
+        );
+        ensure!(
+            self.success_text
+                .as_ref()
+                .is_none_or(|s| (1..=1024).contains(&s.len())),
+            "marker must be 1..1024 bytes"
+        );
+        ensure!(
+            self.command.first().is_some_and(|s| !s.is_empty())
+                && self.command.iter().all(|s| !s.contains('\0')),
+            "invalid command"
+        );
+        ensure!(
+            !self.no_notify || (!self.resume && self.codex.is_none()),
+            "notification options conflict"
+        );
         queue::executable(self.codex.clone())?;
         Ok(())
     }
@@ -135,26 +165,36 @@ impl Start {
 
 fn start(db: &Ledger, request: Start) -> Result<Value> {
     request.validate()?;
-    ensure!(enabled(&db.db)?,"QueueWake disabled");
+    ensure!(enabled(&db.db)?, "QueueWake disabled");
     let id = request.id.unwrap_or_else(Uuid::new_v4);
-    ensure!(lookup(&db.db,id)?.is_none(), "job ID already registered");
+    ensure!(lookup(&db.db, id)?.is_none(), "job ID already registered");
     let bytes = serde_json::to_vec(&request)?;
-    ensure!(bytes.len() as u64 <= MAX_REQUEST,"request too large");
+    ensure!(bytes.len() as u64 <= MAX_REQUEST, "request too large");
     let mut cmd = Command::new(std::env::current_exe()?);
-    cmd.arg("--home").arg(&db.root).arg("supervise").arg(id.to_string())
-        .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+    cmd.arg("--home")
+        .arg(&db.root)
+        .arg("supervise")
+        .arg(id.to_string())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
     process::detach(&mut cmd);
     let mut worker = cmd.spawn()?;
     worker.stdin.take().unwrap().write_all(&bytes)?;
     let started = Instant::now();
     loop {
-        if let Some(job) = lookup(&db.db,id)? {
-            ensure!(job.receipt.supervisor_pid == worker.id(), "job ID already registered");
+        if let Some(job) = lookup(&db.db, id)? {
+            ensure!(
+                job.receipt.supervisor_pid == worker.id(),
+                "job ID already registered"
+            );
             return Ok(view(job.receipt));
         }
         if worker.try_wait()?.is_some() || started.elapsed() >= Duration::from_secs(12) {
             // A very fast command may have registered and exited since lookup.
-            if let Some(job) = lookup(&db.db,id)? && job.receipt.supervisor_pid == worker.id() {
+            if let Some(job) = lookup(&db.db, id)?
+                && job.receipt.supervisor_pid == worker.id()
+            {
                 return Ok(view(job.receipt));
             }
             bail!("registration uncertain for {id}, inspect status before taking action");
@@ -165,21 +205,33 @@ fn start(db: &Ledger, request: Start) -> Result<Value> {
 
 fn supervise(db: &mut Ledger, id: Uuid) -> Result<()> {
     let mut input = Vec::new();
-    std::io::stdin().take(MAX_REQUEST+1).read_to_end(&mut input)?;
-    ensure!(input.len() as u64 <= MAX_REQUEST,"request too large");
+    std::io::stdin()
+        .take(MAX_REQUEST + 1)
+        .read_to_end(&mut input)?;
+    ensure!(input.len() as u64 <= MAX_REQUEST, "request too large");
     let request: Start = serde_json::from_slice(&input)?;
     request.validate()?;
-    ensure!(!id.is_nil() && request.id.is_none_or(|key| key == id), "job identity mismatch");
+    ensure!(
+        !id.is_nil() && request.id.is_none_or(|key| key == id),
+        "job identity mismatch"
+    );
     let route = Route {
         codex: queue::executable(request.codex)?,
         resume: request.resume,
         queue_timeout: request.queue_timeout,
     };
-    let job = Job::new(id,request.thread,request.timeout,request.log_bytes,route,!request.no_notify);
-    process::supervise(db,&job,&request.command,request.success_text)?;
-    if get(&db.db,id)?.receipt.delivery.stage == Stage::Pending {
+    let job = Job::new(
+        id,
+        request.thread,
+        request.timeout,
+        request.log_bytes,
+        route,
+        !request.no_notify,
+    );
+    process::supervise(db, &job, &request.command, request.success_text)?;
+    if get(&db.db, id)?.receipt.delivery.stage == Stage::Pending {
         thread::sleep(Duration::from_millis(450));
-        delivery::deliver(db,id)?;
+        delivery::deliver(db, id)?;
     }
     Ok(())
 }
@@ -197,36 +249,42 @@ fn view(receipt: Receipt) -> Value {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    let root = cli.home.or_else(|| std::env::home_dir().map(|p| p.join(".queuewake"))).context("set --home")?;
+    let root = cli
+        .home
+        .or_else(|| std::env::home_dir().map(|p| p.join(".queuewake")))
+        .context("set --home")?;
     let mut db = Ledger::open(&root)?;
     let result = match cli.action {
         Action::Start(request) => start(&db, request)?,
-        Action::Supervise { id } => return supervise(&mut db,id),
+        Action::Supervise { id } => return supervise(&mut db, id),
         Action::List { thread, limit } => {
-            let rows = select(&db.db,"SELECT data FROM jobs WHERE ?1 IS NULL OR thread=?1 ORDER BY rowid DESC LIMIT ?2",
-                params![thread.map(|t| t.to_string()),limit])?;
+            let rows = select(
+                &db.db,
+                "SELECT data FROM jobs WHERE ?1 IS NULL OR thread=?1 ORDER BY rowid DESC LIMIT ?2",
+                params![thread.map(|t| t.to_string()), limit],
+            )?;
             Value::Array(rows.into_iter().map(|j| view(j.receipt)).collect())
         }
-        Action::Status { job } => view(get(&db.db,job)?.receipt),
-        Action::Logs { job,bytes } => process::logs(&db, job, bytes)?,
-        Action::Cancel { job } => view(db.change(job,|j| {
-            ensure!(j.receipt.event.is_none(),"job already finished");
+        Action::Status { job } => view(get(&db.db, job)?.receipt),
+        Action::Logs { job, bytes } => process::logs(&db, job, bytes)?,
+        Action::Cancel { job } => view(db.change(job, |j| {
+            ensure!(j.receipt.event.is_none(), "job already finished");
             j.receipt.cancel_requested = true;
             Ok(())
         })?),
         Action::Consume(ref c) | Action::Ack(ref c) => {
-            let ack = matches!(cli.action,Action::Ack(_));
-            let receipts = delivery::confirm(&mut db,c.thread,c.batch,c.proof,ack)?;
+            let ack = matches!(cli.action, Action::Ack(_));
+            let receipts = delivery::confirm(&mut db, c.thread, c.batch, c.proof, ack)?;
             Value::Array(receipts.into_iter().map(view).collect())
         }
-        Action::Retry { job,codex } => {
+        Action::Retry { job, codex } => {
             let path = queue::executable(Some(codex))?.context("missing executable")?;
-            delivery::retry(&mut db,job,path)?;
-            view(get(&db.db,job)?.receipt)
+            delivery::retry(&mut db, job, path)?;
+            view(get(&db.db, job)?.receipt)
         }
         Action::Recover => json!({"reconciled_or_pending": delivery::recover(&mut db)?}),
         Action::Enable | Action::Disable => {
-            let value = matches!(cli.action,Action::Enable);
+            let value = matches!(cli.action, Action::Enable);
             db.set_enabled(value)?;
             json!({"enabled":value})
         }
@@ -236,6 +294,6 @@ fn main() -> Result<()> {
             "schema":1
         }),
     };
-    println!("{}",serde_json::to_string(&result)?);
+    println!("{}", serde_json::to_string(&result)?);
     Ok(())
 }

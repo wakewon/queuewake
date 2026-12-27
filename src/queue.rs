@@ -14,14 +14,24 @@ pub const MAX_BATCH: usize = 8;
 
 pub fn executable(path: Option<PathBuf>) -> Result<Option<PathBuf>> {
     if let Some(path) = path {
-        ensure!(path.is_absolute(), "--codex requires an absolute executable path");
+        ensure!(
+            path.is_absolute(),
+            "--codex requires an absolute executable path"
+        );
         #[cfg(windows)]
-        ensure!(path.extension().is_some_and(|s| s.eq_ignore_ascii_case("exe")), "expected a native .exe");
+        ensure!(
+            path.extension()
+                .is_some_and(|s| s.eq_ignore_ascii_case("exe")),
+            "expected a native .exe"
+        );
         return Ok(Some(path));
     }
     let name = if cfg!(windows) { "codex.exe" } else { "codex" };
     Ok(std::env::var_os("PATH").and_then(|paths| {
-        std::env::split_paths(&paths).filter(|p| p.is_absolute()).map(|p| p.join(name)).find(|p| p.is_file())
+        std::env::split_paths(&paths)
+            .filter(|p| p.is_absolute())
+            .map(|p| p.join(name))
+            .find(|p| p.is_file())
     }))
 }
 
@@ -41,8 +51,15 @@ impl Envelope {
         for job in &self.jobs {
             let receipt = &job.receipt;
             let event = receipt.event.as_ref().expect("claimed terminal job");
-            body.push_str(&format!("event={} job={} outcome={}\n", event.event_id, receipt.job_id,
-                serde_json::to_value(event.outcome).unwrap().as_str().unwrap()));
+            body.push_str(&format!(
+                "event={} job={} outcome={}\n",
+                event.event_id,
+                receipt.job_id,
+                serde_json::to_value(event.outcome)
+                    .unwrap()
+                    .as_str()
+                    .unwrap()
+            ));
         }
         body
     }
@@ -57,7 +74,12 @@ pub struct Report {
 
 impl Report {
     fn new(stage: Stage, detail: &'static str) -> Self {
-        Self { stage, submission: None, warning: false, detail }
+        Self {
+            stage,
+            submission: None,
+            warning: false,
+            detail,
+        }
     }
 }
 
@@ -70,25 +92,40 @@ pub trait Adapter {
 pub struct CodexQueue<'a>(pub &'a Path);
 
 fn parse(bytes: &[u8], target: Uuid) -> Option<String> {
-    let line = std::str::from_utf8(bytes).ok()?.trim_end_matches(['\r','\n']);
-    let id = line.strip_prefix("Queued message ")?.strip_suffix(&format!(" for thread {target}."))?;
-    if id.is_empty() || id.len() > 128 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_:.".contains(&b)) {
+    let line = std::str::from_utf8(bytes)
+        .ok()?
+        .trim_end_matches(['\r', '\n']);
+    let id = line
+        .strip_prefix("Queued message ")?
+        .strip_suffix(&format!(" for thread {target}."))?;
+    if id.is_empty()
+        || id.len() > 128
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_:.".contains(&b))
+    {
         return None;
     }
     Some(id.to_owned())
 }
 
 fn capture(mut pipe: impl Read + Send + 'static) -> mpsc::Receiver<Option<Vec<u8>>> {
-    let (tx,rx) = mpsc::sync_channel(1);
+    let (tx, rx) = mpsc::sync_channel(1);
     thread::spawn(move || {
         let mut buffer = Vec::new();
         let mut chunk = [0; 4096];
         loop {
             match pipe.read(&mut chunk) {
-                Ok(0) => { let _ = tx.send(Some(buffer)); break; }
-                Ok(n) => buffer.extend_from_slice(&chunk[..n.min(8193-buffer.len())]),
+                Ok(0) => {
+                    let _ = tx.send(Some(buffer));
+                    break;
+                }
+                Ok(n) => buffer.extend_from_slice(&chunk[..n.min(8193 - buffer.len())]),
                 Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(_) => { let _ = tx.send(None); break; }
+                Err(_) => {
+                    let _ = tx.send(None);
+                    break;
+                }
             }
         }
     });
@@ -109,9 +146,14 @@ impl Adapter for CodexQueue<'_> {
         }
         let mut cmd = Command::new(path);
         cmd.current_dir(self.0)
-            .arg("queue").arg("--thread").arg(envelope.thread.to_string())
-            .arg("--message").arg(message)
-            .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+            .arg("queue")
+            .arg("--thread")
+            .arg(envelope.thread.to_string())
+            .arg("--message")
+            .arg(message)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
         if route.resume {
             cmd.arg("--resume");
         }
@@ -130,15 +172,23 @@ impl Adapter for CodexQueue<'_> {
                 result => {
                     let _ = child.kill();
                     let _ = child.wait();
-                    return Report::new(Stage::Unknown, if result.is_err() { "queue_io" } else { "queue_timeout" });
+                    return Report::new(
+                        Stage::Unknown,
+                        if result.is_err() {
+                            "queue_io"
+                        } else {
+                            "queue_timeout"
+                        },
+                    );
                 }
             }
         };
         let stdout = out.recv_timeout(Duration::from_secs(1)).ok().flatten();
         let stderr = err.recv_timeout(Duration::from_secs(1)).ok().flatten();
-        let mut report = match stdout.as_deref().and_then(|s| parse(s,envelope.thread)) {
+        let mut report = match stdout.as_deref().and_then(|s| parse(s, envelope.thread)) {
             Some(id) if status.success() => Report {
-                submission: Some(id), ..Report::new(Stage::Queued,"queue_receipt")
+                submission: Some(id),
+                ..Report::new(Stage::Queued, "queue_receipt")
             },
             _ if !status.success() => Report::new(Stage::Unknown, "queue_nonzero"),
             _ => Report::new(Stage::Unknown, "unrecognized_receipt"),
@@ -156,12 +206,12 @@ mod tests {
     fn receipt_is_target_bound_and_strict() {
         let t = Uuid::new_v4();
         let valid = format!("Queued message submission-1 for thread {t}.\r\n");
-        assert_eq!(parse(valid.as_bytes(),t).as_deref(),Some("submission-1"));
-        assert!(parse(valid.as_bytes(),Uuid::new_v4()).is_none());
+        assert_eq!(parse(valid.as_bytes(), t).as_deref(), Some("submission-1"));
+        assert!(parse(valid.as_bytes(), Uuid::new_v4()).is_none());
         for id in ["", "extra text", "ok\nunsafe", "❌", &"a".repeat(129)] {
-            assert!(parse(valid.replace("submission-1",id).as_bytes(),t).is_none());
+            assert!(parse(valid.replace("submission-1", id).as_bytes(), t).is_none());
         }
-        assert!(parse(b"",t).is_none());
-        assert!(parse(&[255],t).is_none());
+        assert!(parse(b"", t).is_none());
+        assert!(parse(&[255], t).is_none());
     }
 }

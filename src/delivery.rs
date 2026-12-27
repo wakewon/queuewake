@@ -213,10 +213,18 @@ mod tests {
 
     fn terminal(db: &mut Ledger, thread: Uuid, resume: bool) -> Uuid {
         let id = Uuid::new_v4();
-        let route = Route { codex: None, resume, queue_timeout: 5 };
-        let mut job = Job::new(id,thread,None,64,route,true);
-        job.finish(Event::new(Outcome::Succeeded,"exit_ok")).unwrap();
-        assert!(job.finish(Event::new(Outcome::Failed,"duplicate")).is_err());
+        let route = Route {
+            codex: None,
+            resume,
+            queue_timeout: 5,
+        };
+        let mut job = Job::new(id, thread, None, 64, route, true);
+        job.finish(Event::new(Outcome::Succeeded, "exit_ok"))
+            .unwrap();
+        assert!(
+            job.finish(Event::new(Outcome::Failed, "duplicate"))
+                .is_err()
+        );
         db.register(&job).unwrap();
         id
     }
@@ -227,36 +235,53 @@ mod tests {
         let path = dir.path().join("state");
         let mut db = Ledger::open(&path).unwrap();
         let thread = Uuid::new_v4();
-        let other = terminal(&mut db,Uuid::new_v4(),false);
-        let different = terminal(&mut db,thread,true);
-        let ids: Vec<_> = (0..MAX_BATCH+1).map(|_|terminal(&mut db,thread,false)).collect();
-        let (message,_lock) = claim(&mut db,ids[0]).unwrap().unwrap();
-        assert_eq!(message.jobs.len(),MAX_BATCH);
-        assert!(message.jobs.iter().all(|j|ids.contains(&j.receipt.job_id)));
-        assert!(claim(&mut db,ids[1]).unwrap().is_none());
-        assert_eq!(get(&db.db,other).unwrap().receipt.delivery.stage,Stage::Pending);
-        assert_eq!(get(&db.db,different).unwrap().receipt.delivery.stage,Stage::Pending);
+        let other = terminal(&mut db, Uuid::new_v4(), false);
+        let different = terminal(&mut db, thread, true);
+        let ids: Vec<_> = (0..MAX_BATCH + 1)
+            .map(|_| terminal(&mut db, thread, false))
+            .collect();
+        let (message, _lock) = claim(&mut db, ids[0]).unwrap().unwrap();
+        assert_eq!(message.jobs.len(), MAX_BATCH);
+        assert!(message.jobs.iter().all(|j| ids.contains(&j.receipt.job_id)));
+        assert!(claim(&mut db, ids[1]).unwrap().is_none());
+        assert_eq!(
+            get(&db.db, other).unwrap().receipt.delivery.stage,
+            Stage::Pending
+        );
+        assert_eq!(
+            get(&db.db, different).unwrap().receipt.delivery.stage,
+            Stage::Pending
+        );
         let mut reopened = Ledger::open(&path).unwrap();
         recover(&mut reopened).unwrap();
-        assert_eq!(get(&db.db,ids[1]).unwrap().receipt.delivery.stage,Stage::Sending);
-        let consumed = confirm(&mut db,thread,message.batch,message.proof,false).unwrap();
-        assert_eq!(consumed.len(),MAX_BATCH);
-        let ack = confirm(&mut db,thread,message.batch,message.proof,true).unwrap();
-        assert!(ack.iter().all(|r|r.delivery.stage==Stage::Acknowledged));
+        assert_eq!(
+            get(&db.db, ids[1]).unwrap().receipt.delivery.stage,
+            Stage::Sending
+        );
+        let consumed = confirm(&mut db, thread, message.batch, message.proof, false).unwrap();
+        assert_eq!(consumed.len(), MAX_BATCH);
+        let ack = confirm(&mut db, thread, message.batch, message.proof, true).unwrap();
+        assert!(ack.iter().all(|r| r.delivery.stage == Stage::Acknowledged));
     }
 
     #[test]
     fn interrupted_claim_does_not_revert_to_pending() {
         let dir = tempfile::tempdir().unwrap();
         let mut db = Ledger::open(&dir.path().join("state")).unwrap();
-        let id = terminal(&mut db,Uuid::new_v4(),false);
-        let (batch,guard) = claim(&mut db,id).unwrap().unwrap();
+        let id = terminal(&mut db, Uuid::new_v4(), false);
+        let (batch, guard) = claim(&mut db, id).unwrap().unwrap();
         drop(guard);
         recover(&mut db).unwrap();
-        assert_eq!(get(&db.db,id).unwrap().receipt.delivery.stage,Stage::Unknown);
-        assert!(claim(&mut db,id).unwrap().is_none());
-        confirm(&mut db,batch.thread,batch.batch,batch.proof,false).unwrap();
-        assert_eq!(get(&db.db,id).unwrap().receipt.delivery.stage,Stage::Consumed);
+        assert_eq!(
+            get(&db.db, id).unwrap().receipt.delivery.stage,
+            Stage::Unknown
+        );
+        assert!(claim(&mut db, id).unwrap().is_none());
+        confirm(&mut db, batch.thread, batch.batch, batch.proof, false).unwrap();
+        assert_eq!(
+            get(&db.db, id).unwrap().receipt.delivery.stage,
+            Stage::Consumed
+        );
     }
 
     #[test]
@@ -264,14 +289,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("state");
         let mut db = Ledger::open(&path).unwrap();
-        let id = terminal(&mut db,Uuid::new_v4(),false);
+        let id = terminal(&mut db, Uuid::new_v4(), false);
         let change: Result<()> = db.write(|tx| {
-            tx.execute("DELETE FROM jobs",[])?;
+            tx.execute("DELETE FROM jobs", [])?;
             anyhow::bail!("synthetic interruption")
         });
         assert!(change.is_err());
-        assert!(get(&db.db,id).is_ok());
-        db.db.pragma_update(None,"user_version",999).unwrap();
+        assert!(get(&db.db, id).is_ok());
+        db.db.pragma_update(None, "user_version", 999).unwrap();
         drop(db);
         assert!(Ledger::open(&path).is_err());
     }

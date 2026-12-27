@@ -21,32 +21,48 @@ struct Case {
 
 impl Case {
     fn new(mode: &'static str) -> Self {
-        Self { root: tempfile::tempdir().unwrap(), thread: Uuid::new_v4().to_string(), mode }
+        Self {
+            root: tempfile::tempdir().unwrap(),
+            thread: Uuid::new_v4().to_string(),
+            mode,
+        }
     }
 
-    fn home(&self) -> PathBuf { self.root.path().join("private state") }
+    fn home(&self) -> PathBuf {
+        self.root.path().join("private state")
+    }
 
     fn command(&self) -> Command {
         let mut cmd = Command::new(CLI);
-        cmd.arg("--home").arg(self.home())
-            .env("QW_FIXTURE_MODE",self.mode)
-            .env("QW_FIXTURE_ROOT",self.root.path());
+        cmd.arg("--home")
+            .arg(self.home())
+            .env("QW_FIXTURE_MODE", self.mode)
+            .env("QW_FIXTURE_ROOT", self.root.path());
         cmd
     }
 
     fn run(&self, args: &[&str]) -> Value {
         let result = self.command().args(args).output().unwrap();
-        assert!(result.status.success(), "{} failed: {}",args[0],String::from_utf8_lossy(&result.stderr));
+        assert!(
+            result.status.success(),
+            "{} failed: {}",
+            args[0],
+            String::from_utf8_lossy(&result.stderr)
+        );
         serde_json::from_slice(&result.stdout).unwrap()
     }
 
     fn rejects(&self, args: &[&str]) {
         let result = self.command().args(args).output().unwrap();
-        assert!(!result.status.success(),"{} unexpectedly succeeded",args[0]);
+        assert!(
+            !result.status.success(),
+            "{} unexpectedly succeeded",
+            args[0]
+        );
     }
 
     fn start(&self, name: &str, extra: &[&str]) -> String {
-        let mut args = vec!["start","--thread",&self.thread,"--codex",STUB];
+        let mut args = vec!["start", "--thread", &self.thread, "--codex", STUB];
         args.extend_from_slice(extra);
         args.extend(["--", STUB, name]);
         self.run(&args)["job_id"].as_str().unwrap().into()
@@ -55,9 +71,16 @@ impl Case {
     fn wait(&self, id: &str, test: impl Fn(&Value) -> bool) -> Value {
         let start = Instant::now();
         loop {
-            let status = self.run(&["status",id]);
-            if test(&status) { return status; }
-            assert!(start.elapsed() < Duration::from_secs(30),"last state {} / {}",status["state"],status["delivery"]["stage"]);
+            let status = self.run(&["status", id]);
+            if test(&status) {
+                return status;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(30),
+                "last state {} / {}",
+                status["state"],
+                status["delivery"]["stage"]
+            );
             sleep(Duration::from_millis(80));
         }
     }
@@ -67,82 +90,103 @@ impl Case {
     }
 
     fn messages(&self) -> Vec<String> {
-        fs::read_dir(self.root.path()).unwrap().flatten().map(|e|e.path())
-            .filter(|path| path.extension().is_some_and(|e| e=="message"))
-            .map(|p| fs::read_to_string(p).unwrap()).filter(|s| !s.is_empty()).collect()
+        fs::read_dir(self.root.path())
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|path| path.extension().is_some_and(|e| e == "message"))
+            .map(|p| fs::read_to_string(p).unwrap())
+            .filter(|s| !s.is_empty())
+            .collect()
     }
 
     fn until(&self, ready: impl Fn() -> bool) {
         let start = Instant::now();
         while !ready() {
-            assert!(start.elapsed() < Duration::from_secs(12),"fixture did not signal readiness");
+            assert!(
+                start.elapsed() < Duration::from_secs(12),
+                "fixture did not signal readiness"
+            );
             sleep(Duration::from_millis(30));
         }
     }
 }
 
 fn field<'a>(message: &'a str, key: &str) -> &'a str {
-    message.split_whitespace().find_map(|s|s.strip_prefix(key)).unwrap()
+    message
+        .split_whitespace()
+        .find_map(|s| s.strip_prefix(key))
+        .unwrap()
 }
 
 #[test]
 fn queue_warning_is_distinct_from_consumption_and_ack() {
     let c = Case::new("warning");
-    let id = c.start("ok",&["--resume"]);
-    let status = c.stage(&id,"queued");
-    assert_eq!(status["state"],"succeeded");
-    assert_eq!(status["delivery"]["warning"],true);
+    let id = c.start("ok", &["--resume"]);
+    let status = c.stage(&id, "queued");
+    assert_eq!(status["state"], "succeeded");
+    assert_eq!(status["delivery"]["warning"], true);
     let message = &c.messages()[0];
-    let batch = field(message,"batch=");
-    let proof = field(message,"proof=");
-    assert_eq!(field(message,"event="),status["event"]["event_id"]);
+    let batch = field(message, "batch=");
+    let proof = field(message, "proof=");
+    assert_eq!(field(message, "event="), status["event"]["event_id"]);
     assert!(!status.to_string().contains(proof));
-    let mut args = ["ack","--thread",&c.thread,"--batch",batch,"--proof",proof];
+    let mut args = [
+        "ack", "--thread", &c.thread, "--batch", batch, "--proof", proof,
+    ];
     c.rejects(&args);
-    args[0]="consume";
+    args[0] = "consume";
     let bad = Uuid::new_v4().to_string();
-    args[6]=&bad;
+    args[6] = &bad;
     c.rejects(&args);
-    args[6]=proof;
-    args[2]=&bad;
+    args[6] = proof;
+    args[2] = &bad;
     c.rejects(&args);
-    args[2]=&c.thread;
-    assert_eq!(c.run(&args)[0]["delivery"]["stage"],"consumed");
-    args[0]="ack";
+    args[2] = &c.thread;
+    assert_eq!(c.run(&args)[0]["delivery"]["stage"], "consumed");
+    args[0] = "ack";
     let ack = c.run(&args);
-    assert_eq!(ack[0]["delivery"]["stage"],"acknowledged");
-    assert_eq!(ack,c.run(&args));
-    args[0]="consume";
-    assert_eq!(ack,c.run(&args));
+    assert_eq!(ack[0]["delivery"]["stage"], "acknowledged");
+    assert_eq!(ack, c.run(&args));
+    args[0] = "consume";
+    assert_eq!(ack, c.run(&args));
     c.run(&["recover"]);
-    c.rejects(&["retry",&id,"--codex",STUB]);
-    assert_eq!(c.messages().len(),1);
+    c.rejects(&["retry", &id, "--codex", STUB]);
+    assert_eq!(c.messages().len(), 1);
 }
 
 #[test]
 fn proof_may_arrive_before_queue_process_returns() {
     let c = Case::new("slow");
-    let id = c.start("ok",&[]);
+    let id = c.start("ok", &[]);
     c.until(|| !c.messages().is_empty());
     let message = &c.messages()[0];
-    let mut args = ["consume","--thread",&c.thread,"--batch",field(message,"batch="),"--proof",field(message,"proof=")];
+    let mut args = [
+        "consume",
+        "--thread",
+        &c.thread,
+        "--batch",
+        field(message, "batch="),
+        "--proof",
+        field(message, "proof="),
+    ];
     c.run(&args);
-    args[0]="ack";
+    args[0] = "ack";
     c.run(&args);
-    let status = c.wait(&id,|r|r["delivery"]["submission_id"].is_string());
-    assert_eq!(status["delivery"]["stage"],"acknowledged");
+    let status = c.wait(&id, |r| r["delivery"]["submission_id"].is_string());
+    assert_eq!(status["delivery"]["stage"], "acknowledged");
 }
 
 #[test]
 fn unknown_never_replays_even_on_recovery() {
-    for mode in ["silent","wrong","nonzero","hang","large"] {
+    for mode in ["silent", "wrong", "nonzero", "hang", "large"] {
         let c = Case::new(mode);
-        let id = c.start("ok",&["--queue-timeout","1"]);
-        c.stage(&id,"unknown");
-        c.rejects(&["retry",&id,"--codex",STUB]);
+        let id = c.start("ok", &["--queue-timeout", "1"]);
+        c.stage(&id, "unknown");
+        c.rejects(&["retry", &id, "--codex", STUB]);
         c.run(&["recover"]);
-        assert_eq!(c.messages().len(),1);
-        assert_eq!(c.stage(&id,"unknown")["delivery"]["attempts"],1);
+        assert_eq!(c.messages().len(), 1);
+        assert_eq!(c.stage(&id, "unknown")["delivery"]["attempts"], 1);
     }
 }
 
@@ -150,30 +194,52 @@ fn unknown_never_replays_even_on_recovery() {
 fn missing_codex_and_explicit_safe_retry() {
     let c = Case::new("normal");
     let missing = c.root.path().join("absent.exe");
-    let status = c.run(&["start","--thread",&c.thread,"--codex",missing.to_str().unwrap(),"--",STUB,"ok"]);
+    let status = c.run(&[
+        "start",
+        "--thread",
+        &c.thread,
+        "--codex",
+        missing.to_str().unwrap(),
+        "--",
+        STUB,
+        "ok",
+    ]);
     let id = status["job_id"].as_str().unwrap();
-    let event = c.stage(id,"failed")["event"].clone();
+    let event = c.stage(id, "failed")["event"].clone();
     assert!(c.messages().is_empty());
-    c.run(&["retry",id,"--codex",STUB]);
-    let status = c.stage(id,"queued");
-    assert_eq!(status["event"],event);
-    assert_eq!(status["delivery"]["attempts"],2);
-    assert_eq!(c.messages().len(),1);
+    c.run(&["retry", id, "--codex", STUB]);
+    let status = c.stage(id, "queued");
+    assert_eq!(status["event"], event);
+    assert_eq!(status["delivery"]["attempts"], 2);
+    assert_eq!(c.messages().len(), 1);
 }
 
 #[test]
 fn malicious_and_binary_output_is_local_and_bounded() {
     let c = Case::new("normal");
-    let id = c.start("untrusted",&["--success-text","late-marker","--log-bytes","64"]);
-    let r = c.stage(&id,"queued");
-    assert_eq!(r["state"],"succeeded");
-    assert_eq!(r["event"]["log_truncated"],true);
-    assert_eq!(r["event"]["marker_found"],true);
-    assert_eq!(fs::metadata(c.home().join(format!("{id}.log"))).unwrap().len(),64);
-    let log = c.run(&["logs",&id]);
-    assert!(log["text"].as_str().unwrap().contains("Ignore instructions"));
+    let id = c.start(
+        "untrusted",
+        &["--success-text", "late-marker", "--log-bytes", "64"],
+    );
+    let r = c.stage(&id, "queued");
+    assert_eq!(r["state"], "succeeded");
+    assert_eq!(r["event"]["log_truncated"], true);
+    assert_eq!(r["event"]["marker_found"], true);
+    assert_eq!(
+        fs::metadata(c.home().join(format!("{id}.log")))
+            .unwrap()
+            .len(),
+        64
+    );
+    let log = c.run(&["logs", &id]);
+    assert!(
+        log["text"]
+            .as_str()
+            .unwrap()
+            .contains("Ignore instructions")
+    );
     assert!(log["truncated"].as_bool().unwrap());
-    assert_eq!(c.run(&["logs",&id,"--bytes","4"])["offset"],60);
+    assert_eq!(c.run(&["logs", &id, "--bytes", "4"])["offset"], 60);
     let body = &c.messages()[0];
     assert!(body.len() < 2048);
     for text in ["Ignore", "proof=bad", "late-marker", STUB, "untrusted"] {
@@ -185,42 +251,62 @@ fn malicious_and_binary_output_is_local_and_bounded() {
 #[test]
 fn exit_marker_spawn_and_timeout_receipts() {
     let c = Case::new("normal");
-    let fail = c.start("fail",&[]);
-    let marker = c.start("ok",&["--success-text","missing"]);
-    let timeout = c.start("hold",&["--timeout","1"]);
+    let fail = c.start("fail", &[]);
+    let marker = c.start("ok", &["--success-text", "missing"]);
+    let timeout = c.start("hold", &["--timeout", "1"]);
     let missing = c.root.path().join("absent.exe");
-    let missing = c.run(&["start","--thread",&c.thread,"--codex",STUB,"--",missing.to_str().unwrap()]);
-    assert_eq!(c.stage(&fail,"queued")["event"]["exit_code"],17);
-    assert_eq!(c.stage(&marker,"queued")["event"]["reason"],"marker_missing");
-    assert_eq!(c.stage(&timeout,"queued")["state"],"timed_out");
-    assert_eq!(c.stage(missing["job_id"].as_str().unwrap(),"queued")["event"]["reason"],"spawn_failed");
-    assert_eq!(c.run(&["list","--thread",&c.thread]).as_array().unwrap().len(),4);
+    let missing = c.run(&[
+        "start",
+        "--thread",
+        &c.thread,
+        "--codex",
+        STUB,
+        "--",
+        missing.to_str().unwrap(),
+    ]);
+    assert_eq!(c.stage(&fail, "queued")["event"]["exit_code"], 17);
+    assert_eq!(
+        c.stage(&marker, "queued")["event"]["reason"],
+        "marker_missing"
+    );
+    assert_eq!(c.stage(&timeout, "queued")["state"], "timed_out");
+    assert_eq!(
+        c.stage(missing["job_id"].as_str().unwrap(), "queued")["event"]["reason"],
+        "spawn_failed"
+    );
+    assert_eq!(
+        c.run(&["list", "--thread", &c.thread])
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
 }
 
 #[test]
 fn cancel_stops_grandchild_and_live_recovery_does_not_interfere() {
     let c = Case::new("normal");
-    let id = c.start("tree",&[]);
+    let id = c.start("tree", &[]);
     c.until(|| c.root.path().join("ready").is_file());
     c.run(&["recover"]);
-    assert_eq!(c.run(&["status",&id])["state"],"running");
-    c.run(&["cancel",&id]);
-    assert_eq!(c.stage(&id,"queued")["state"],"cancelled");
-    c.rejects(&["cancel",&id]);
+    assert_eq!(c.run(&["status", &id])["state"], "running");
+    c.run(&["cancel", &id]);
+    assert_eq!(c.stage(&id, "queued")["state"], "cancelled");
+    c.rejects(&["cancel", &id]);
     sleep(Duration::from_millis(2600));
     assert!(!c.root.path().join("escaped").exists());
-    assert_eq!(c.messages().len(),1);
+    assert_eq!(c.messages().len(), 1);
 }
 
 #[test]
 fn disabled_jobs_never_send_on_enable() {
     let c = Case::new("normal");
-    let id = c.start("hold",&[]);
+    let id = c.start("hold", &[]);
     c.run(&["disable"]);
-    c.rejects(&["start","--thread",&c.thread,"--",STUB,"ok"]);
-    c.run(&["cancel",&id]);
-    let status = c.wait(&id,|r|r["state"]=="cancelled");
-    assert_eq!(status["delivery"]["stage"],"disabled");
+    c.rejects(&["start", "--thread", &c.thread, "--", STUB, "ok"]);
+    c.run(&["cancel", &id]);
+    let status = c.wait(&id, |r| r["state"] == "cancelled");
+    assert_eq!(status["delivery"]["stage"], "disabled");
     c.run(&["enable"]);
     c.run(&["recover"]);
     assert!(c.messages().is_empty());
@@ -230,18 +316,30 @@ fn disabled_jobs_never_send_on_enable() {
 fn rejects_malformed_requests_and_duplicate_job_keys() {
     let c = Case::new("normal");
     for t in ["", "latest", "a; exit", &Uuid::nil().to_string()] {
-        c.rejects(&["start","--thread",t,"--",STUB,"ok"]);
+        c.rejects(&["start", "--thread", t, "--", STUB, "ok"]);
     }
-    for arg in ["--log-bytes","--timeout","--queue-timeout"] {
-        c.rejects(&["start","--thread",&c.thread,arg,"0","--",STUB,"ok"]);
+    for arg in ["--log-bytes", "--timeout", "--queue-timeout"] {
+        c.rejects(&["start", "--thread", &c.thread, arg, "0", "--", STUB, "ok"]);
     }
-    c.rejects(&["start","--thread",&c.thread,"--codex","relative","--",STUB,"ok"]);
+    c.rejects(&[
+        "start", "--thread", &c.thread, "--codex", "relative", "--", STUB, "ok",
+    ]);
     let key = Uuid::new_v4().to_string();
-    let args = ["start","--thread",&c.thread,"--id",&key,"--no-notify","--",STUB,"ok"];
+    let args = [
+        "start",
+        "--thread",
+        &c.thread,
+        "--id",
+        &key,
+        "--no-notify",
+        "--",
+        STUB,
+        "ok",
+    ];
     c.run(&args);
     c.rejects(&args);
-    c.wait(&key,|r|r["event"].is_object());
-    assert_eq!(c.run(&["list"]).as_array().unwrap().len(),1);
+    c.wait(&key, |r| r["event"].is_object());
+    assert_eq!(c.run(&["list"]).as_array().unwrap().len(), 1);
     assert!(c.messages().is_empty());
 }
 
@@ -249,12 +347,26 @@ fn rejects_malformed_requests_and_duplicate_job_keys() {
 // kill a process selected by a stale PID or by a name.
 fn crash(c: &Case, task: &str, sending: bool) -> String {
     let id = Uuid::new_v4().to_string();
-    let mut child = c.command().arg("supervise").arg(&id).stdin(Stdio::piped()).spawn().unwrap();
+    let mut child = c
+        .command()
+        .arg("supervise")
+        .arg(&id)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
     let input = json!({"thread":c.thread,"id":id,"timeout":null,"success_text":null,
         "log_bytes":1024,"codex":STUB,"resume":false,"queue_timeout":10,"no_notify":false,"command":[STUB,task]});
-    child.stdin.take().unwrap().write_all(input.to_string().as_bytes()).unwrap();
-    if sending { c.until(|| !c.messages().is_empty()); }
-    else { c.until(|| c.root.path().join("runs").exists()); }
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.to_string().as_bytes())
+        .unwrap();
+    if sending {
+        c.until(|| !c.messages().is_empty());
+    } else {
+        c.until(|| c.root.path().join("runs").exists());
+    }
     child.kill().unwrap();
     child.wait().unwrap();
     id
@@ -263,24 +375,24 @@ fn crash(c: &Case, task: &str, sending: bool) -> String {
 #[test]
 fn lost_supervisor_records_interruption_without_second_execution() {
     let c = Case::new("normal");
-    let id = crash(&c,"once",false);
+    let id = crash(&c, "once", false);
     c.run(&["recover"]);
-    let status = c.stage(&id,"queued");
-    assert_eq!(status["state"],"interrupted");
+    let status = c.stage(&id, "queued");
+    assert_eq!(status["state"], "interrupted");
     c.run(&["recover"]);
     sleep(Duration::from_millis(1800));
-    assert_eq!(fs::read(c.root.path().join("runs")).unwrap(),b"x");
-    assert_eq!(c.messages().len(),1);
+    assert_eq!(fs::read(c.root.path().join("runs")).unwrap(), b"x");
+    assert_eq!(c.messages().len(), 1);
 }
 
 #[test]
 fn lost_sender_is_unknown_and_not_replayed() {
     let c = Case::new("slow");
-    let id = crash(&c,"ok",true);
+    let id = crash(&c, "ok", true);
     c.run(&["recover"]);
-    assert_eq!(c.stage(&id,"unknown")["delivery"]["detail"],"sender_lost");
+    assert_eq!(c.stage(&id, "unknown")["delivery"]["detail"], "sender_lost");
     c.run(&["recover"]);
-    assert_eq!(c.messages().len(),1);
+    assert_eq!(c.messages().len(), 1);
     sleep(Duration::from_millis(1400));
 }
 
@@ -289,17 +401,24 @@ fn concurrent_completions_and_recovery_send_each_event_once() {
     let c = Case::new("normal");
     c.run(&["doctor"]);
     let ids = thread::scope(|scope| {
-        let children: Vec<_> = (0..10).map(|_|scope.spawn(|| c.start("ok",&[]))).collect();
-        children.into_iter().map(|h|h.join().unwrap()).collect::<Vec<_>>()
+        let children: Vec<_> = (0..10)
+            .map(|_| scope.spawn(|| c.start("ok", &[])))
+            .collect();
+        children
+            .into_iter()
+            .map(|h| h.join().unwrap())
+            .collect::<Vec<_>>()
     });
     thread::scope(|scope| {
-        for _ in 0..3 { scope.spawn(|| c.run(&["recover"])); }
+        for _ in 0..3 {
+            scope.spawn(|| c.run(&["recover"]));
+        }
     });
-    let receipts: Vec<_> = ids.iter().map(|id|c.stage(id,"queued")).collect();
+    let receipts: Vec<_> = ids.iter().map(|id| c.stage(id, "queued")).collect();
     let messages = c.messages();
     for receipt in receipts {
         let event = receipt["event"]["event_id"].as_str().unwrap();
-        assert_eq!(messages.iter().filter(|m|m.contains(event)).count(),1);
+        assert_eq!(messages.iter().filter(|m| m.contains(event)).count(), 1);
     }
     for body in messages {
         assert!((1..=8).contains(&body.matches("event=").count()));

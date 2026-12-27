@@ -217,7 +217,7 @@ pub fn supervise(
     Ok(())
 }
 
-pub fn detach(cmd: &mut Command) {
+pub fn detach(cmd: &mut Command) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -233,9 +233,32 @@ pub fn detach(cmd: &mut Command) {
     }
     #[cfg(windows)]
     {
+        use std::os::windows::io::AsRawHandle;
         use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::Foundation::{
+            HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation,
+        };
+
+        // Redirecting STARTUPINFO alone leaves the original inheritable pipe
+        // handles open in descendants. A caller capturing CLI output would
+        // wait for the entire task to exit before seeing EOF.
+        for handle in [
+            io::stdin().as_raw_handle(),
+            io::stdout().as_raw_handle(),
+            io::stderr().as_raw_handle(),
+        ] {
+            if handle.is_null() || handle == INVALID_HANDLE_VALUE {
+                continue;
+            }
+            // SAFETY: these are this short-lived CLI's own standard handles.
+            // Only their inheritance flag changes. We never close them.
+            if unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+        }
         cmd.creation_flags(0x08000000 | 0x00000200); // NO_WINDOW | NEW_PROCESS_GROUP
     }
+    Ok(())
 }
 
 pub fn logs(db: &Ledger, id: Uuid, bytes: u64) -> Result<serde_json::Value> {

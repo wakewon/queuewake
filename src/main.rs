@@ -178,7 +178,7 @@ fn start(db: &Ledger, request: Start) -> Result<Value> {
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    process::detach(&mut cmd);
+    process::detach(&mut cmd)?;
     let mut worker = cmd.spawn()?;
     worker.stdin.take().unwrap().write_all(&bytes)?;
     let started = Instant::now();

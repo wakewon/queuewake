@@ -51,7 +51,7 @@ enum Action {
         #[arg(long, value_parser = thread_id)]
         thread: Uuid,
         #[command(flatten)]
-        request: Start,
+        request: Launch,
     },
     #[command(hide = true)]
     Supervise { id: Uuid },
@@ -94,7 +94,7 @@ enum Action {
 
 #[derive(Args, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Start {
+struct Launch {
     // Assigned by the chosen CLI action before sending the private request.
     #[arg(skip)]
     thread: Uuid,
@@ -146,7 +146,7 @@ fn thread_id(s: &str) -> Result<Uuid, String> {
         .ok_or_else(|| "expected a non-nil hyphenated UUID".into())
 }
 
-impl Start {
+impl Launch {
     fn validate(&self) -> Result<()> {
         ensure!(
             !self.thread.is_nil() && self.id.is_none_or(|id| !id.is_nil()),
@@ -191,7 +191,7 @@ impl Start {
     }
 }
 
-fn start(db: &Ledger, request: Start) -> Result<Value> {
+fn start(db: &Ledger, request: Launch) -> Result<Value> {
     request.validate()?;
     ensure!(enabled(&db.db)?, "QueueWake disabled");
     let id = request.id.unwrap_or_else(Uuid::new_v4);
@@ -237,7 +237,7 @@ fn supervise(db: &mut Ledger, id: Uuid) -> Result<()> {
         .take(MAX_REQUEST + 1)
         .read_to_end(&mut input)?;
     ensure!(input.len() as u64 <= MAX_REQUEST, "request too large");
-    let request: Start = serde_json::from_slice(&input)?;
+    let request: Launch = serde_json::from_slice(&input)?;
     request.validate()?;
     ensure!(
         !id.is_nil() && request.id.is_none_or(|key| key == id),
@@ -293,7 +293,10 @@ fn main() -> Result<()> {
     let mut db = Ledger::open(&root)?;
     let result = match cli.action {
         Action::InstallSkill { .. } | Action::Skill { .. } => unreachable!(),
-        Action::Start { thread, mut request } => {
+        Action::Start {
+            thread,
+            mut request,
+        } => {
             request.thread = thread;
             start(&db, request)?
         }

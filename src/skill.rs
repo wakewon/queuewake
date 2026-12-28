@@ -1,7 +1,7 @@
 //! Codex Skill entry points. The thread comes only from this tool invocation.
 //! The Skill is embedded so the installed instructions always match the CLI.
 use crate::ledger::{Job, Ledger, get, select};
-use crate::{Start, delivery, process, queue, start, thread_id, view};
+use crate::{Launch, delivery, process, queue, start, thread_id, view};
 use anyhow::{Context, Result, ensure};
 use clap::Subcommand;
 use rusqlite::params;
@@ -17,7 +17,7 @@ const METADATA: &[u8] = include_bytes!("../skills/queuewake/agents/openai.yaml")
 #[derive(Subcommand)]
 pub enum Action {
     /// Start a job for this conversation without supplying a target
-    Start(Start),
+    Start(Launch),
     /// Verify a complete notice from stdin, record consumption and ACK once
     Receive,
     /// List only this thread's Skill jobs
@@ -59,16 +59,24 @@ fn public_view(mut value: Value) -> Value {
 
 fn receive(db: &mut Ledger, thread: Uuid, input: impl Read) -> Result<Value> {
     let mut raw = String::new();
-    input.take((queue::MAX_MESSAGE + 1) as u64).read_to_string(&mut raw)?;
-    ensure!(raw.len() <= queue::MAX_MESSAGE && raw.is_ascii(), "invalid notice");
+    input
+        .take((queue::MAX_MESSAGE + 1) as u64)
+        .read_to_string(&mut raw)?;
+    ensure!(
+        raw.len() <= queue::MAX_MESSAGE && raw.is_ascii(),
+        "invalid notice"
+    );
     let mut notice = raw.replace("\r\n", "\n");
     if !notice.ends_with('\n') {
         notice.push('\n');
     }
     let mut lines = notice.lines();
     ensure!(lines.next() == Some(queue::SKILL_HEADER), "invalid notice");
-    let (batch, proof) = lines.next().and_then(|s| s.strip_prefix("batch="))
-        .and_then(|s| s.split_once(" proof=")).context("invalid notice")?;
+    let (batch, proof) = lines
+        .next()
+        .and_then(|s| s.strip_prefix("batch="))
+        .and_then(|s| s.split_once(" proof="))
+        .context("invalid notice")?;
     let batch = Uuid::parse_str(batch).context("invalid batch")?;
     let proof = Uuid::parse_str(proof).context("invalid proof")?;
     let (receipts, first_ack) = delivery::receive(db, thread, batch, proof, &notice)?;
@@ -91,22 +99,26 @@ pub fn run(root: &Path, action: Action) -> Result<Value> {
                 &db.db,
                 "SELECT data FROM jobs WHERE thread=?1 AND data->>'$.route.skill'=1
                  ORDER BY rowid DESC LIMIT ?2",
-                params![thread.to_string(),limit],
+                params![thread.to_string(), limit],
             )?;
-            Ok(Value::Array(jobs.into_iter().map(|job|public_view(view(job.receipt))).collect()))
+            Ok(Value::Array(
+                jobs.into_iter()
+                    .map(|job| public_view(view(job.receipt)))
+                    .collect(),
+            ))
         }
         Action::Status { job } => {
-            let record = get(&db.db,job)?;
+            let record = get(&db.db, job)?;
             scoped(&record, thread)?;
             Ok(public_view(view(record.receipt)))
         }
         Action::Logs { job, bytes } => {
-            scoped(&get(&db.db,job)?,thread)?;
+            scoped(&get(&db.db, job)?, thread)?;
             process::logs(&db, job, bytes)
         }
         Action::Cancel { job } => {
             let receipt = db.change(job, |record| {
-                scoped(record,thread)?;
+                scoped(record, thread)?;
                 ensure!(record.receipt.event.is_none(), "job already finished");
                 record.receipt.cancel_requested = true;
                 Ok(())
@@ -117,17 +129,21 @@ pub fn run(root: &Path, action: Action) -> Result<Value> {
 }
 
 pub fn install(parent: Option<PathBuf>) -> Result<Value> {
-    let parent = parent.or_else(|| {
-        std::env::var_os("CODEX_HOME").map(PathBuf::from)
-            .or_else(|| std::env::home_dir().map(|root| root.join(".codex")))
-            .map(|root|root.join("skills"))
-    }).context("specify --skills-dir")?;
+    let parent = parent
+        .or_else(|| {
+            std::env::var_os("CODEX_HOME")
+                .map(PathBuf::from)
+                .or_else(|| std::env::home_dir().map(|root| root.join(".codex")))
+                .map(|root| root.join("skills"))
+        })
+        .context("specify --skills-dir")?;
     ensure!(parent.is_absolute(), "skills directory must be absolute");
     fs::create_dir_all(&parent)?;
     let dir = parent.join("queuewake");
     // Reserve the name before writing. Never follow an existing target,
     // replace local changes or recursively delete an installation.
-    fs::create_dir(&dir).context("cannot create queuewake skill directory, check for an existing installation")?;
+    fs::create_dir(&dir)
+        .context("cannot create queuewake skill directory, check for an existing installation")?;
     let scripts = dir.join("scripts");
     let agents = dir.join("agents");
     fs::create_dir(&scripts)?;
@@ -135,7 +151,7 @@ pub fn install(parent: Option<PathBuf>) -> Result<Value> {
     let executable = scripts.join(format!("queuewake{}", std::env::consts::EXE_SUFFIX));
     let mut source = File::open(std::env::current_exe()?)?;
     let mut target = File::create_new(&executable)?;
-    io::copy(&mut source,&mut target)?;
+    io::copy(&mut source, &mut target)?;
     target.sync_all()?;
     #[cfg(unix)]
     {

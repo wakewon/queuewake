@@ -128,9 +128,12 @@ fn confirm_inner(
         if let Some(notice) = notice {
             ensure!(enabled(tx)?, "QueueWake disabled");
             ensure!(
-                jobs.len() <= MAX_BATCH && jobs.iter().all(|job| {
-                    job.route.skill && job.receipt.thread_id == thread && job.receipt.event.is_some()
-                }),
+                jobs.len() <= MAX_BATCH
+                    && jobs.iter().all(|job| {
+                        job.route.skill
+                            && job.receipt.thread_id == thread
+                            && job.receipt.event.is_some()
+                    }),
                 "not a Skill batch for this thread"
             );
             ensure!(
@@ -139,7 +142,10 @@ fn confirm_inner(
             );
         }
         // Only the transaction actually transitioning this entire batch wins.
-        let first_ack = ack && jobs.iter().all(|job| job.receipt.delivery.stage == Stage::Consumed);
+        let first_ack = ack
+            && jobs
+                .iter()
+                .all(|job| job.receipt.delivery.stage == Stage::Consumed);
         let mut receipts = Vec::new();
         for mut job in jobs {
             ensure!(job.receipt.thread_id == thread, "wrong thread");
@@ -315,23 +321,34 @@ mod tests {
         let manual = terminal(&mut db, thread, false);
         let a = terminal(&mut db, thread, false);
         let b = terminal(&mut db, thread, false);
-        for id in [a,b] {
+        for id in [a, b] {
             db.change(id, |job| {
                 job.route.skill = true;
                 Ok(())
-            }).unwrap();
+            })
+            .unwrap();
         }
-        let (batch,_owner) = claim(&mut db,b).unwrap().unwrap();
-        assert_eq!(batch.jobs.len(),2);
-        let partial = crate::queue::render(batch.batch,batch.proof,&batch.jobs[..1]);
-        assert!(receive(&mut db,thread,batch.batch,batch.proof,&partial).is_err());
-        assert_eq!(get(&db.db,b).unwrap().receipt.delivery.stage,Stage::Sending);
-        assert_eq!(get(&db.db,manual).unwrap().receipt.delivery.stage,Stage::Pending);
-        let full = crate::queue::render(batch.batch,batch.proof,&batch.jobs);
-        let (result,first) = receive(&mut db,thread,batch.batch,batch.proof,&full).unwrap();
+        let (batch, _owner) = claim(&mut db, b).unwrap().unwrap();
+        assert_eq!(batch.jobs.len(), 2);
+        let partial = crate::queue::render(batch.batch, batch.proof, &batch.jobs[..1]);
+        assert!(receive(&mut db, thread, batch.batch, batch.proof, &partial).is_err());
+        assert_eq!(
+            get(&db.db, b).unwrap().receipt.delivery.stage,
+            Stage::Sending
+        );
+        assert_eq!(
+            get(&db.db, manual).unwrap().receipt.delivery.stage,
+            Stage::Pending
+        );
+        let full = crate::queue::render(batch.batch, batch.proof, &batch.jobs);
+        let (result, first) = receive(&mut db, thread, batch.batch, batch.proof, &full).unwrap();
         assert!(first);
-        assert_eq!(result.len(),2);
-        assert!(result.iter().all(|r|r.delivery.stage==Stage::Acknowledged));
+        assert_eq!(result.len(), 2);
+        assert!(
+            result
+                .iter()
+                .all(|r| r.delivery.stage == Stage::Acknowledged)
+        );
     }
 
     #[test]

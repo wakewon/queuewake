@@ -69,7 +69,10 @@ pub fn render(batch: Uuid, proof: Uuid, jobs: &[Job]) -> String {
             "event={} job={} outcome={}\n",
             event.event_id,
             receipt.job_id,
-            serde_json::to_value(event.outcome).unwrap().as_str().unwrap()
+            serde_json::to_value(event.outcome)
+                .unwrap()
+                .as_str()
+                .unwrap()
         ));
     }
     body

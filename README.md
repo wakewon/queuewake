@@ -6,7 +6,7 @@ QueueWake is an independent Rust CLI for running noninteractive local jobs and r
 
 [中文快速上手](docs/quickstart.zh-CN.md) · [安装 Codex Skill](docs/skill.md) · [Verification](docs/verification.md) · [Reliability and trust model](docs/design.md)
 
-The [verified build and checksums](docs/verification.md#automated-matrix) cover Linux x86-64, Windows x64 and macOS arm64. Native Codex GUI wake-up was separately verified on Apple silicon, including an idle conversation, an active turn and a resume warning. Windows and Linux GUI delivery remain unverified.
+The [verified build and checksums](docs/verification.md#automated-matrix) cover Linux x86-64, Windows x64 and macOS arm64. Native Codex Skill discovery, wake-up, automatic ACK and authorized continuation were separately verified on Apple silicon, including an idle conversation, an active turn and a resume warning. Windows and Linux GUI delivery remain unverified.
 
 ## Install a CI binary
 

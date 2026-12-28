@@ -2,7 +2,7 @@
 
 QueueWake 用本地进程监督长任务。只有你明确绑定会话 UUID 并启动的命令才会受它管理。监督器不会定期询问模型。Codex 消费完成事件时可能启动正常轮次并消耗额度。
 
-[已验证的构建及校验和](verification.md#automated-matrix)覆盖 Linux、Windows 和 macOS。Mac 原生 Codex GUI 已实测空闲唤醒、忙碌轮次结束后消费、带告警入队和取消通知。Windows 与 Linux 的原生 GUI 尚未验证。
+[已验证的构建及校验和](verification.md#automated-matrix)覆盖 Linux、Windows 和 macOS。Mac 原生 Codex GUI 已实测 Skill 自动绑定、空闲唤醒、忙碌轮次结束后批量消费、自动 ACK、成功后续做和失败时停止。Windows 与 Linux 的原生 GUI 尚未验证。
 
 ## 安装与首次试跑
 

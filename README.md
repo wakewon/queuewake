@@ -4,7 +4,7 @@
 
 QueueWake is an independent Rust CLI for running noninteractive local jobs and reporting their completion to one explicitly named Codex session. The same executable runs a detached supervisor per job. It checks native processes without polling a model. A queued message can start a normal Codex turn and use subscription quota.
 
-[中文快速上手](docs/quickstart.zh-CN.md) · [Verification](docs/verification.md) · [Reliability and trust model](docs/design.md)
+[中文快速上手](docs/quickstart.zh-CN.md) · [安装 Codex Skill](docs/skill.md) · [Verification](docs/verification.md) · [Reliability and trust model](docs/design.md)
 
 The [verified build and checksums](docs/verification.md#automated-matrix) cover Linux x86-64, Windows x64 and macOS arm64. Native Codex GUI wake-up was separately verified on Apple silicon, including an idle conversation, an active turn and a resume warning. Windows and Linux GUI delivery remain unverified.
 
@@ -43,9 +43,21 @@ Copy-Item .\queuewake.exe $bin
 
 Use the full executable path if it is outside PATH. Verify the run and commit you downloaded. A bundled checksum checks file integrity only. These builds are unsigned. Respect your host's security policy. The `doctor` command reports local configuration and executable discovery. It does not check authentication, open a conversation, or send a test message.
 
-## Run a job
+## Install the Codex Skill
 
-Use a trusted native executable, an explicit thread UUID and a literal argument vector after `--`. Names and implicit current-thread selection are rejected. The working directory and environment come from the caller. The default state location is a private `~/.queuewake` directory. To isolate a run, use the same absolute `--home` option or `QUEUEWAKE_HOME` on **every** invocation. Directory permissions must be private (0700 on Unix).
+From a verified 0.2.0 or newer download, run `./queuewake install-skill` (use `.\queuewake.exe install-skill` in PowerShell). On Unix, first make the extracted executable runnable with `chmod 755 ./queuewake`. The installer embeds the matching instructions, UI metadata and executable. It creates a fresh `queuewake` folder under `$CODEX_HOME/skills` or `~/.codex/skills` without modifying PATH, configuration or existing installations. To choose a [different discovery scope](https://developers.openai.com/codex/skills/), pass an absolute parent directory such as `--skills-dir "$HOME/.agents/skills"`.
+
+In a new Codex conversation try a request like this one, using a command appropriate for the project.
+
+> Use $queuewake to run `python3 analyze.py` in the background here, with a two-hour timeout. On success, verify the new report.csv and count its rows. On failure report the error without rerunning.
+
+The Skill can also be selected by an explicit natural-language background request. Naming `$queuewake` makes the choice clear. The installed helper binds the current shell's `CODEX_THREAD_ID` automatically. It refuses missing or invalid identities. No thread ID needs to be pasted. The first turn reports the job ID and ends. A later notice triggers full batch verification and ACK in that same conversation. Only the first ACK can lead to previously authorized follow-up work. The receiving client must load the Skill and be able to execute its helper under normal permissions. See [how the Skill confirms delivery](docs/design.md#skill-receiver).
+
+To upgrade or uninstall, finish or cancel running jobs and reconcile pending confirmations. Move the installed folder outside all skill search paths, keeping the private ledger. Run the new installer or restore a compatible backup. Avoid mixing old and new writers on the same active ledger.
+
+## Run a job manually
+
+Use a trusted native executable, an explicit thread UUID and a literal argument vector after `--`. Manual `start` still requires `--thread` and rejects names. The working directory and environment come from the caller. The default state location is a private `~/.queuewake` directory. To isolate a run, use the same absolute `--home` option or `QUEUEWAKE_HOME` on **every** invocation. Directory permissions must be private (0700 on Unix).
 
 ```sh
 # Set THREAD to the intended existing Codex session UUID first.
@@ -71,7 +83,7 @@ Commands return JSON on stdout. A successful `start` means registration. Inspect
 - `--timeout` sets a command deadline in seconds. The default is unlimited. A required literal `--success-text` is matched over the entire merged stream. Zero exit and complete logging are also required for success.
 - `--codex` pins an absolute executable. Otherwise QueueWake searches absolute PATH entries for `codex` or `codex.exe`. Confirm `codex queue --help` is supported. Optional `--resume` requests daemon resume. A warning may coexist with an accepted queue entry. `--queue-timeout` defaults to 90 seconds.
 
-## Receive and verify
+## Receive and verify manual jobs
 
 Only the fixed completion envelope goes to `codex queue --thread … --message …`. It carries a batch ID, a random proof, and up to eight event IDs, job IDs and outcomes. No command text, paths or log content is sent. Treat the message as automated data. Only act within the original user's instructions. Loading, consuming and acknowledging a queue entry depend on the receiving client and session.
 

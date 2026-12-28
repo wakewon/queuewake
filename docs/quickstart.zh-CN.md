@@ -6,6 +6,8 @@ QueueWake 用本地进程监督长任务。只有你明确绑定会话 UUID 并�
 
 ## 安装与首次试跑
 
+在 Codex 对话里使用时，建议直接[安装 QueueWake Skill](skill.md)。从 0.2.0 起，只需一次安装，明确要求后台执行即可绑定当前会话、核验通知并 ACK。下面介绍手动 CLI 操作，适用于在终端指定会话 UUID 的场景。
+
 从 [GitHub Actions](https://github.com/wakewon/queuewake/actions/workflows/ci.yml?query=branch%3Amain) 选择主分支上一次成功的推送构建，下载与你系统匹配的制品，解压到新目录并校验 SHA256SUMS。具体安装命令见 [README](../README.md#install-a-ci-binary)。程序未签名，遵循系统安全策略。无需修改系统服务、Codex 配置或其他会话。
 
 先运行 `queuewake doctor` 和 `codex queue --help`。前者只检查本地配置和是否找到可执行文件。请使用可信的绝对路径，尤其是在 Windows 只有命令包装脚本的环境中。所有命令默认使用私有目录 `~/.queuewake`。也可以在每次调用时使用相同的绝对路径 `--home`，或设置当前终端的 `QUEUEWAKE_HOME`。Unix 目录应属于本人且权限为 0700。

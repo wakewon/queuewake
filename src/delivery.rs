@@ -308,6 +308,33 @@ mod tests {
     }
 
     #[test]
+    fn skill_batches_verify_the_complete_set_and_isolate_manual_jobs() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Ledger::open(&dir.path().join("state")).unwrap();
+        let thread = Uuid::new_v4();
+        let manual = terminal(&mut db, thread, false);
+        let a = terminal(&mut db, thread, false);
+        let b = terminal(&mut db, thread, false);
+        for id in [a,b] {
+            db.change(id, |job| {
+                job.route.skill = true;
+                Ok(())
+            }).unwrap();
+        }
+        let (batch,_owner) = claim(&mut db,b).unwrap().unwrap();
+        assert_eq!(batch.jobs.len(),2);
+        let partial = crate::queue::render(batch.batch,batch.proof,&batch.jobs[..1]);
+        assert!(receive(&mut db,thread,batch.batch,batch.proof,&partial).is_err());
+        assert_eq!(get(&db.db,b).unwrap().receipt.delivery.stage,Stage::Sending);
+        assert_eq!(get(&db.db,manual).unwrap().receipt.delivery.stage,Stage::Pending);
+        let full = crate::queue::render(batch.batch,batch.proof,&batch.jobs);
+        let (result,first) = receive(&mut db,thread,batch.batch,batch.proof,&full).unwrap();
+        assert!(first);
+        assert_eq!(result.len(),2);
+        assert!(result.iter().all(|r|r.delivery.stage==Stage::Acknowledged));
+    }
+
+    #[test]
     fn interrupted_claim_does_not_revert_to_pending() {
         let dir = tempfile::tempdir().unwrap();
         let mut db = Ledger::open(&dir.path().join("state")).unwrap();

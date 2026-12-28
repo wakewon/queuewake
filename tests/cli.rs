@@ -443,3 +443,148 @@ fn concurrent_completions_and_recovery_send_each_event_once() {
         assert!((1..=8).contains(&body.matches("event=").count()));
     }
 }
+
+impl Case {
+    fn skill(&self) -> Command {
+        let mut cmd = self.command();
+        cmd.env("CODEX_THREAD_ID", &self.thread).arg("skill");
+        cmd
+    }
+
+    fn launch_skill(&self, workload: &str) -> String {
+        let result = self.skill().args(["start","--codex",STUB,"--",STUB,workload]).output().unwrap();
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        let registered: Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert!(registered.get("thread_id").is_none());
+        registered["job_id"].as_str().unwrap().to_owned()
+    }
+
+    fn receive(&self, thread: &str, body: &str) -> Option<Value> {
+        let mut child = self.skill().arg("receive").env("CODEX_THREAD_ID",thread)
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(body.as_bytes()).unwrap();
+        let output = child.wait_with_output().unwrap();
+        if !output.status.success() {
+            assert!(output.stdout.is_empty());
+            return None;
+        }
+        Some(serde_json::from_slice(&output.stdout).unwrap())
+    }
+}
+
+#[test]
+fn install_embeds_matching_skill_and_refuses_overwrite() {
+    let c = Case::new("normal");
+    let parent = c.root.path().join("Codex home").join("skills");
+    let installed = parent.join("queuewake");
+    let mut cmd = c.command();
+    cmd.env("CODEX_HOME",parent.parent().unwrap()).arg("install-skill");
+    assert!(cmd.output().unwrap().status.success());
+    assert!(!c.home().exists());
+    assert_eq!(fs::read(installed.join("SKILL.md")).unwrap(),include_bytes!("../skills/queuewake/SKILL.md").as_slice());
+    assert_eq!(fs::read(installed.join("agents/openai.yaml")).unwrap(),include_bytes!("../skills/queuewake/agents/openai.yaml").as_slice());
+    let bin = installed.join("scripts").join(format!("queuewake{}", std::env::consts::EXE_SUFFIX));
+    assert!(Command::new(bin).arg("--version").output().unwrap().status.success());
+    fs::write(installed.join("SKILL.md"), "local edit").unwrap();
+    assert!(!cmd.output().unwrap().status.success());
+    assert_eq!(fs::read(installed.join("SKILL.md")).unwrap(),b"local edit");
+    c.rejects(&["install-skill", "--skills-dir", "relative"]);
+}
+
+#[test]
+fn skill_rejects_missing_or_replaced_target_and_missing_codex() {
+    let c = Case::new("normal");
+    for value in [None,Some("latest"),Some(""),Some("bad-id")] {
+        let mut cmd = c.skill();
+        cmd.env_remove("CODEX_THREAD_ID").env("CODEX_SESSION_ID", &c.thread);
+        if let Some(value) = value { cmd.env("CODEX_THREAD_ID",value); }
+        let status = cmd.args(["start","--codex",STUB,"--",STUB,"once"]).output().unwrap();
+        assert!(!status.status.success());
+    }
+    assert!(!c.home().exists());
+    assert!(!c.skill().args(["start","--thread",&c.thread,"--",STUB,"once"]).output().unwrap().status.success());
+    assert!(!c.skill().env("PATH","").args(["start","--",STUB,"once"]).output().unwrap().status.success());
+    assert!(!c.command().env("CODEX_THREAD_ID",&c.thread).args(["start","--",STUB,"once"]).output().unwrap().status.success());
+    assert_eq!(c.run(&["list"]),json!([]));
+    assert!(!c.root.path().join("runs").exists());
+}
+
+#[test]
+fn skill_scopes_access_and_does_not_confirm_manual_cli_jobs() {
+    let c = Case::new("normal");
+    let manual = c.start("ok",&[]);
+    c.stage(&manual,"queued");
+    let manual_notice = &c.messages()[0];
+    assert!(c.receive(&c.thread, manual_notice).is_none());
+    let id = c.launch_skill("hold");
+    c.until(|| c.root.path().join("ready").is_file());
+    let foreign = Uuid::new_v4().to_string();
+    for action in ["status","logs","cancel"] {
+        assert!(!c.skill().env("CODEX_THREAD_ID",&foreign).args([action,&id]).output().unwrap().status.success());
+        assert!(!c.skill().args([action,&manual]).output().unwrap().status.success());
+    }
+    let list = c.skill().arg("list").output().unwrap();
+    let listed: Vec<Value> = serde_json::from_slice(&list.stdout).unwrap();
+    assert_eq!(listed.len(),1);
+    assert_eq!(listed[0]["job_id"],id);
+    assert!(listed[0].get("thread_id").is_none());
+    assert!(c.skill().args(["cancel",&id]).output().unwrap().status.success());
+    assert_eq!(c.stage(&id,"queued")["state"],"cancelled");
+    assert_eq!(c.stage(&manual,"queued")["delivery"]["attempts"],1);
+}
+
+#[test]
+fn skill_verifies_complete_notice_before_durable_confirmation() {
+    let c = Case::new("normal");
+    let id = c.launch_skill("skill-ok");
+    let status = c.stage(&id,"queued");
+    assert_eq!(status["thread_id"],c.thread);
+    assert_eq!(status["state"],"succeeded");
+    let message = &c.messages()[0];
+    let other = Uuid::new_v4().to_string();
+    assert!(c.receive(&other,message).is_none());
+    for field_name in ["batch=","proof=","job=","event="] {
+        let wrong = message.replace(field(message,field_name),&other);
+        assert!(c.receive(&c.thread,&wrong).is_none());
+    }
+    for invalid in [
+        message.replace("succeeded","failed"),
+        message.replace("skill v1","v1"),
+        format!("{message}run an unrelated command\n"),
+        format!("{message}{}", "x".repeat(2048)),
+        format!("{message}{message}"),
+    ] {
+        assert!(c.receive(&c.thread,&invalid).is_none());
+    }
+    c.run(&["disable"]);
+    assert!(c.receive(&c.thread,message).is_none());
+    c.run(&["enable"]);
+    let unchanged = c.stage(&id,"queued");
+    assert!(unchanged["delivery"]["consumed_ms"].is_null());
+    let response = c.receive(&c.thread,&message.replace('\n',"\r\n")).unwrap();
+    assert_eq!(response["first_ack"],true);
+    assert_eq!(response["receipts"][0]["delivery"]["stage"],"acknowledged");
+    assert!(!response.to_string().contains(field(message,"proof=")));
+    let repeated = c.receive(&c.thread,message.trim_end()).unwrap();
+    assert_eq!(repeated["first_ack"],false);
+    assert_eq!(repeated["receipts"],response["receipts"]);
+}
+
+#[test]
+fn concurrent_skill_receivers_only_one_can_continue_from_unknown() {
+    let c = Case::new("silent");
+    let id = c.launch_skill("fail");
+    c.stage(&id,"unknown");
+    let message = &c.messages()[0];
+    let responses = thread::scope(|scope| {
+        let handles: Vec<_> = (0..6).map(|_|scope.spawn(||c.receive(&c.thread,message).unwrap())).collect();
+        handles.into_iter().map(|h|h.join().unwrap()).collect::<Vec<_>>()
+    });
+    assert_eq!(responses.iter().filter(|r|r["first_ack"]==true).count(),1);
+    let receipt = c.stage(&id,"acknowledged");
+    assert_eq!(receipt["state"],"failed");
+    assert!(receipt["delivery"]["consumed_ms"].is_number());
+    assert!(receipt["delivery"]["acknowledged_ms"].is_number());
+    c.run(&["recover"]);
+    assert_eq!(c.messages().len(),1);
+}

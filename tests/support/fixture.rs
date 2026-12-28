@@ -48,6 +48,10 @@ fn main() {
     match args[0].as_str() {
         "queue" => queue(&args, root),
         "ok" => println!("synthetic done"),
+        "skill-ok" => {
+            assert!(env::var_os("CODEX_THREAD_ID").is_none());
+            println!("done");
+        }
         "fail" => {
             eprintln!("synthetic failure");
             exit(17);

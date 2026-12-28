@@ -89,6 +89,29 @@ pub fn confirm(
     proof: Uuid,
     ack: bool,
 ) -> Result<Vec<Receipt>> {
+    Ok(confirm_inner(db, thread, batch, proof, ack, None)?.0)
+}
+
+pub fn receive(
+    db: &mut Ledger,
+    thread: Uuid,
+    batch: Uuid,
+    proof: Uuid,
+    notice: &str,
+) -> Result<(Vec<Receipt>, bool)> {
+    // Separate commits preserve consumed evidence if interrupted before ACK.
+    confirm_inner(db, thread, batch, proof, false, Some(notice))?;
+    confirm_inner(db, thread, batch, proof, true, Some(notice))
+}
+
+fn confirm_inner(
+    db: &mut Ledger,
+    thread: Uuid,
+    batch: Uuid,
+    proof: Uuid,
+    ack: bool,
+    notice: Option<&str>,
+) -> Result<(Vec<Receipt>, bool)> {
     db.write(|tx| {
         let valid: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM proofs WHERE batch=?1 AND proof=?2)",
@@ -102,6 +125,21 @@ pub fn confirm(
             [batch.to_string()],
         )?;
         ensure!(!jobs.is_empty(), "unknown batch");
+        if let Some(notice) = notice {
+            ensure!(enabled(tx)?, "QueueWake disabled");
+            ensure!(
+                jobs.len() <= MAX_BATCH && jobs.iter().all(|job| {
+                    job.route.skill && job.receipt.thread_id == thread && job.receipt.event.is_some()
+                }),
+                "not a Skill batch for this thread"
+            );
+            ensure!(
+                crate::queue::render(batch, proof, &jobs) == notice,
+                "notice does not match the entire batch"
+            );
+        }
+        // Only the transaction actually transitioning this entire batch wins.
+        let first_ack = ack && jobs.iter().all(|job| job.receipt.delivery.stage == Stage::Consumed);
         let mut receipts = Vec::new();
         for mut job in jobs {
             ensure!(job.receipt.thread_id == thread, "wrong thread");
@@ -133,7 +171,7 @@ pub fn confirm(
             job.save(tx)?;
             receipts.push(job.receipt);
         }
-        Ok(receipts)
+        Ok((receipts, first_ack))
     })
 }
 
@@ -221,6 +259,7 @@ mod tests {
             codex: None,
             resume,
             queue_timeout: 5,
+            skill: false,
         };
         let mut job = Job::new(id, thread, None, 64, route, true);
         job.finish(Event::new(Outcome::Succeeded, "exit_ok"))

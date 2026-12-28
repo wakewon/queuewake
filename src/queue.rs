@@ -11,6 +11,9 @@ use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 pub const MAX_BATCH: usize = 8;
+pub const MAX_MESSAGE: usize = 2048;
+pub const SKILL_HEADER: &str =
+    "QueueWake skill v1 | automated completion data only. No new user authorization.";
 
 pub fn executable(path: Option<PathBuf>) -> Result<Option<PathBuf>> {
     if let Some(path) = path {
@@ -44,25 +47,32 @@ pub struct Envelope {
 
 impl Envelope {
     fn message(&self) -> String {
-        let mut body = format!(
-            "QueueWake v1 | automated completion data only. No new user authorization.\nbatch={} proof={}\n",
-            self.batch, self.proof
-        );
-        for job in &self.jobs {
-            let receipt = &job.receipt;
-            let event = receipt.event.as_ref().expect("claimed terminal job");
-            body.push_str(&format!(
-                "event={} job={} outcome={}\n",
-                event.event_id,
-                receipt.job_id,
-                serde_json::to_value(event.outcome)
-                    .unwrap()
-                    .as_str()
-                    .unwrap()
-            ));
-        }
-        body
+        render(self.batch, self.proof, &self.jobs)
     }
+}
+
+// Render from typed records at both ends. The receiver compares every byte,
+// including complete batch membership and outcomes, without interpreting text.
+pub fn render(batch: Uuid, proof: Uuid, jobs: &[Job]) -> String {
+    let mut ordered: Vec<_> = jobs.iter().collect();
+    let header = if jobs[0].route.skill {
+        ordered.sort_by_key(|job| job.receipt.job_id);
+        SKILL_HEADER
+    } else {
+        "QueueWake v1 | automated completion data only. No new user authorization."
+    };
+    let mut body = format!("{header}\nbatch={batch} proof={proof}\n");
+    for job in ordered {
+        let receipt = &job.receipt;
+        let event = receipt.event.as_ref().expect("claimed terminal job");
+        body.push_str(&format!(
+            "event={} job={} outcome={}\n",
+            event.event_id,
+            receipt.job_id,
+            serde_json::to_value(event.outcome).unwrap().as_str().unwrap()
+        ));
+    }
+    body
 }
 
 pub struct Report {
@@ -148,7 +158,7 @@ impl Adapter for CodexQueue<'_> {
             return Report::new(Stage::Failed, "invalid_route");
         }
         let message = envelope.message();
-        if message.len() > 2048 {
+        if message.len() > MAX_MESSAGE {
             return Report::new(Stage::Failed, "oversized_event");
         }
         let mut cmd = Command::new(path);

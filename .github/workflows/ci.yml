@@ -2,7 +2,7 @@ name: CI
 on:
   push:
     branches: [main]
-    paths: ["src/**", "tests/**", "Cargo.*", ".github/workflows/ci.yml"]
+    paths: ["src/**", "tests/**", "skills/queuewake/**", "Cargo.*", ".github/workflows/ci.yml"]
   pull_request:
   workflow_dispatch:
     inputs:

@@ -1,0 +1,3 @@
+interface:
+  display_name: "QueueWake"
+  short_description: "Run approved jobs and verify completion in this chat"

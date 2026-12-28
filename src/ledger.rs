@@ -105,6 +105,9 @@ pub struct Route {
     pub codex: Option<PathBuf>,
     pub resume: bool,
     pub queue_timeout: u64,
+    // Older rows and manually targeted jobs must never enter a Skill batch.
+    #[serde(default)]
+    pub skill: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

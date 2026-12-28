@@ -2,6 +2,7 @@ mod delivery;
 mod ledger;
 mod process;
 mod queue;
+mod skill;
 
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Args, Parser, Subcommand};
@@ -33,8 +34,25 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Install this executable and its matching Codex skill without overwriting files
+    InstallSkill {
+        /// Absolute parent skills directory (default CODEX_HOME/skills or ~/.codex/skills)
+        #[arg(long)]
+        skills_dir: Option<PathBuf>,
+    },
+    /// Operate only on Skill jobs in the current Codex shell thread
+    Skill {
+        #[command(subcommand)]
+        action: skill::Action,
+    },
     /// Start a new detached supervisor. Pass the executable and argv after --.
-    Start(Start),
+    Start {
+        /// Explicit destination session UUID
+        #[arg(long, value_parser = thread_id)]
+        thread: Uuid,
+        #[command(flatten)]
+        request: Start,
+    },
     #[command(hide = true)]
     Supervise { id: Uuid },
     /// List recent receipts, optionally for one thread
@@ -77,9 +95,12 @@ enum Action {
 #[derive(Args, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Start {
-    /// Explicit destination session UUID
-    #[arg(long, value_parser = thread_id)]
+    // Assigned by the chosen CLI action before sending the private request.
+    #[arg(skip)]
     thread: Uuid,
+    #[arg(skip)]
+    #[serde(default)]
+    skill: bool,
     /// Optional caller-generated job UUID. Reuse fails without another spawn.
     #[arg(long)]
     id: Option<Uuid>,
@@ -158,7 +179,14 @@ impl Start {
             !self.no_notify || (!self.resume && self.codex.is_none()),
             "notification options conflict"
         );
-        queue::executable(self.codex.clone())?;
+        let executable = queue::executable(self.codex.clone())?;
+        if self.skill {
+            ensure!(self.thread == skill::current_thread()?, "thread changed");
+            ensure!(
+                !self.no_notify && executable.is_some_and(|path| path.is_file()),
+                "Skill launch needs an available Codex executable and notifications"
+            );
+        }
         Ok(())
     }
 }
@@ -219,6 +247,7 @@ fn supervise(db: &mut Ledger, id: Uuid) -> Result<()> {
         codex: queue::executable(request.codex)?,
         resume: request.resume,
         queue_timeout: request.queue_timeout,
+        skill: request.skill,
     };
     let job = Job::new(
         id,
@@ -249,13 +278,25 @@ fn view(receipt: Receipt) -> Value {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    if let Action::InstallSkill { skills_dir } = cli.action {
+        println!("{}", skill::install(skills_dir)?);
+        return Ok(());
+    }
     let root = cli
         .home
         .or_else(|| std::env::home_dir().map(|p| p.join(".queuewake")))
         .context("set --home")?;
+    if let Action::Skill { action } = cli.action {
+        println!("{}", skill::run(&root, action)?);
+        return Ok(());
+    }
     let mut db = Ledger::open(&root)?;
     let result = match cli.action {
-        Action::Start(request) => start(&db, request)?,
+        Action::InstallSkill { .. } | Action::Skill { .. } => unreachable!(),
+        Action::Start { thread, mut request } => {
+            request.thread = thread;
+            start(&db, request)?
+        }
         Action::Supervise { id } => return supervise(&mut db, id),
         Action::List { thread, limit } => {
             let rows = select(

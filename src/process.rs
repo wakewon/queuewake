@@ -158,6 +158,10 @@ fn run(db: &mut Ledger, job: &Job, args: &[String], marker: Option<String>) -> R
         return Ok(Event::new(Outcome::Cancelled, "before_spawn"));
     }
     let mut cmd = Command::new(&args[0]);
+    if job.route.skill {
+        // A detached computation is not itself the originating Codex shell.
+        cmd.env_remove("CODEX_THREAD_ID");
+    }
     cmd.args(&args[1..])
         .stdout(output.try_clone()?)
         .stderr(output);
